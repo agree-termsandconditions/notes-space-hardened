@@ -10,16 +10,19 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      - "3000:3000"
+      - "${NOTES_HOST_PORT:-3099}:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
       - HTTP_PORT=80
       - HTTPS_PORT=443
       - ENABLE_PORT_3000=true
+      - APP_URL=${APP_URL:-https://akish.space}
       - DATABASE_URL=postgresql://vault_admin:${DB_PASSWORD:-campus_secure_vault_2026}@shared-db:5432/notespace_logs_db
       - SHARED_USER_DATABASE_URL=postgresql://vault_admin:${DB_PASSWORD:-campus_secure_vault_2026}@shared-db:5432/shared_user_db
       - SESSION_SECRET=${SESSION_SECRET:-}
+      - BOOTSTRAP_ADMIN_PASSWORD=${BOOTSTRAP_ADMIN_PASSWORD:-}
+      - NOTES_VAULT_ENCRYPTION_KEY=${NOTES_VAULT_ENCRYPTION_KEY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     security_opt:
       - no-new-privileges:true

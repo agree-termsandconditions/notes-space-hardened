@@ -43,4 +43,6 @@ RUN mkdir -p /app/EncryptedUploads /app/certs /app/database
 VOLUME ["/app/EncryptedUploads", "/app/database"]
 EXPOSE 3000 80 443
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD bun -e "const p=process.env.HTTP_PORT||process.env.PORT||'80';fetch('http://127.0.0.1:'+p+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
 CMD ["bun", "server.ts"]
