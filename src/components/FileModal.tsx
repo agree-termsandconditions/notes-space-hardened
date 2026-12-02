@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { VaultFile, shortenTag, fixMojibake } from '../types';
-import { getDisplayNoteTitle } from '../utils/noteUtils';
+import { getDisplayNoteTitle, formatRetentionBadge } from '../utils/noteUtils';
+import { isSafeHttpUrl } from '../utils/pinValidation';
 import {
   ProtectedShieldLockIcon,
   PublicGlobeCheckIcon,
@@ -20,14 +21,18 @@ import {
   ExternalLink,
   FileText,
   ShieldCheck,
+  Flag,
 } from 'lucide-react';
 
 interface FileModalProps {
   file: VaultFile | null;
   initialAction: 'decrypt' | 'download' | 'details' | 'delete';
   isAdmin?: boolean;
+  isLoggedIn?: boolean;
+  currentEmpId?: string;
   onClose: () => void;
   onRefreshRepository: () => void;
+  onReportNote?: (file: VaultFile) => void;
 }
 
 const LEGACY_TOPIC_TAGS = new Set(['revision', 'homework', 'anatomy', 'formula', 'lab', 'exam']);
@@ -36,8 +41,11 @@ export const FileModal: React.FC<FileModalProps> = ({
   file,
   initialAction,
   isAdmin = false,
+  isLoggedIn = false,
+  currentEmpId = '',
   onClose,
   onRefreshRepository,
+  onReportNote,
 }) => {
   const effectiveInitialAction =
     !isAdmin && initialAction === 'details' ? 'decrypt' : initialAction;
@@ -52,14 +60,40 @@ export const FileModal: React.FC<FileModalProps> = ({
   const [unlockedLinkUrl, setUnlockedLinkUrl] = useState<string | null>(
     file?.is_link && file?.link_url ? file.link_url : null
   );
+  const [previewData, setPreviewData] = useState<{
+    is_image?: boolean;
+    is_pdf?: boolean;
+    is_text?: boolean;
+    image_url?: string;
+    pdf_url?: string | null;
+    preview_text?: string | null;
+  } | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const isLink = !!file?.is_link;
+  const isUploaderOwner = Boolean(
+    isLoggedIn &&
+      file?.uploaded_by_emp_id &&
+      currentEmpId &&
+      file.uploaded_by_emp_id.toLowerCase() === currentEmpId.toLowerCase()
+  );
 
-  // Verify PIN and open file directly without rendering raw contents on this modal screen
-  const handleUnlockAndOpenDirectly = async (pinToUse: string, openImmediately = true) => {
+  // Close modal cleanly with Escape key
+  useEffect(() => {
+    if (!file) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isProcessing) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [file, isProcessing, onClose]);
+
+  // Verify PIN and load safe in-app preview
+  const handleUnlockAndOpenDirectly = async (pinToUse: string, openExternalImmediately = false) => {
     if (!file) return;
     setIsProcessing(true);
     setErrorMessage(null);
@@ -81,22 +115,18 @@ export const FileModal: React.FC<FileModalProps> = ({
         setUnlockedPin(pinToUse);
         const resolvedUrl = data.link_url || file.link_url || null;
         setUnlockedLinkUrl(resolvedUrl);
-        setSuccessMessage('Access verified — opening file directly.');
+        setPreviewData({
+          is_image: data.is_image,
+          is_pdf: data.is_pdf,
+          is_text: data.is_text,
+          image_url: data.image_url,
+          pdf_url: data.pdf_url,
+          preview_text: data.preview_text,
+        });
+        setSuccessMessage('Unlocked cleanly.');
 
-        if (openImmediately) {
-          if (data.is_link || file.is_link) {
-            if (resolvedUrl) {
-              const a = document.createElement('a');
-              a.href = resolvedUrl;
-              a.target = '_blank';
-              a.rel = 'noopener noreferrer';
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-            }
-          } else {
-            openFileDirectly(file, pinToUse);
-          }
+        if (openExternalImmediately && (data.is_link || file.is_link) && resolvedUrl && isSafeHttpUrl(resolvedUrl)) {
+          openFileDirectly({ ...file, link_url: resolvedUrl }, pinToUse);
         }
       } else {
         setErrorMessage(data.error || 'Incorrect password / PIN.');
@@ -163,6 +193,7 @@ export const FileModal: React.FC<FileModalProps> = ({
   useEffect(() => {
     setErrorMessage(null);
     setSuccessMessage(null);
+    setPreviewData(null);
     setInputPin('');
     setActionTab(effectiveInitialAction);
 
@@ -172,9 +203,8 @@ export const FileModal: React.FC<FileModalProps> = ({
 
     if (file.is_passwordless) {
       setUnlockedPin('PWDLESS_PUBLIC');
-      if (effectiveInitialAction === 'decrypt' && !isAdmin) {
-        openFileDirectly(file, 'PWDLESS_PUBLIC');
-        onClose();
+      if (effectiveInitialAction === 'decrypt') {
+        void handleUnlockAndOpenDirectly('PWDLESS_PUBLIC', false);
       } else if (effectiveInitialAction === 'download') {
         triggerMaskedFileDownload(file.id, 'PWDLESS_PUBLIC', file.original_name);
         onClose();
@@ -196,7 +226,6 @@ export const FileModal: React.FC<FileModalProps> = ({
     setErrorMessage(null);
 
     try {
-      const token = localStorage.getItem('vault_session_token');
       const res = await apiFetch('/api/delete', {
         method: 'POST',
         headers: {
@@ -206,7 +235,6 @@ export const FileModal: React.FC<FileModalProps> = ({
           file_id: file.id,
           password: inputPin.trim(),
           pin: inputPin.trim(),
-          token,
         }),
       });
 
@@ -228,18 +256,20 @@ export const FileModal: React.FC<FileModalProps> = ({
     }
   };
 
-  const previewUrl = unlockedPin
-    ? `/api/preview/${file.id}?pin=${encodeURIComponent(unlockedPin)}`
-    : null;
-
   return (
     <div
-      className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[60] flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isProcessing) onClose();
       }}
     >
-      <div className="bg-white border border-slate-200/95 rounded-3xl w-full max-w-md flex flex-col p-6 shadow-2xl relative overflow-hidden">
+      <div
+        role="dialog"
+        aria-modal="true"
+        className={`bg-white border border-slate-200/95 rounded-3xl w-full ${
+          actionTab === 'decrypt' && unlockedPin ? 'max-w-2xl' : 'max-w-md'
+        } max-h-[92vh] overflow-y-auto flex flex-col p-5 sm:p-6 shadow-2xl relative`}
+      >
         {/* Top Accent Gradient Bar */}
         <div className="h-1.5 w-full bg-gradient-to-r from-blue-600 via-indigo-600 to-sky-500 absolute top-0 left-0 right-0" />
 
@@ -463,24 +493,63 @@ export const FileModal: React.FC<FileModalProps> = ({
                 </form>
               ) : (
                 <div className="space-y-3.5">
-                  <div className="bg-emerald-50/70 border border-emerald-200/90 rounded-2xl p-4 flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                      <ShieldCheck className="w-5 h-5" />
+                  {/* In-App Preview Viewer */}
+                  {previewData?.is_image && previewData.image_url && (
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-2 flex items-center justify-center">
+                      <img
+                        src={previewData.image_url}
+                        alt={fixMojibake(file.original_name)}
+                        className="max-h-[380px] w-auto object-contain rounded-xl"
+                      />
                     </div>
-                    <div>
-                      <h4 className="text-xs font-extrabold text-slate-900">
-                        Ready for Direct Access
-                      </h4>
-                      <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
-                        This study note is unlocked. Choose an action below to open it directly in a new tab or download the original file.
-                      </p>
+                  )}
+
+                  {previewData?.is_pdf && previewData.pdf_url && (
+                    <iframe
+                      title={fixMojibake(file.original_name)}
+                      src={previewData.pdf_url}
+                      className="w-full h-[380px] rounded-2xl border border-slate-200 bg-slate-50"
+                    />
+                  )}
+
+                  {previewData?.preview_text && !(previewData?.is_pdf && previewData?.pdf_url) && (
+                    <pre className="w-full max-h-[360px] overflow-auto bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs text-slate-800 whitespace-pre-wrap font-mono leading-relaxed">
+                      {previewData.preview_text}
+                    </pre>
+                  )}
+
+                  {!previewData && !isLink && (
+                    <div className="bg-emerald-50/70 border border-emerald-200/90 rounded-2xl p-4 flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                        <ShieldCheck className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-extrabold text-slate-900">
+                          Ready for Access ({formatRetentionBadge(file)})
+                        </h4>
+                        <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                          Open in a dedicated browser tab or download the decrypted file below.
+                        </p>
+                      </div>
                     </div>
-                  </div>
+                  )}
+
+                  {isLink && file.link_description && (
+                    <div className="p-3 bg-blue-50/60 border border-blue-100 rounded-xl text-xs text-slate-700">
+                      {file.link_description}
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {isLink ? (
                       <a
-                        href={unlockedLinkUrl || file.link_url || '#'}
+                        href={
+                          unlockedLinkUrl && isSafeHttpUrl(unlockedLinkUrl)
+                            ? unlockedLinkUrl
+                            : file.link_url && isSafeHttpUrl(file.link_url)
+                            ? file.link_url
+                            : '#'
+                        }
                         target="_blank"
                         rel="noopener noreferrer"
                         className="sm:col-span-2 bg-[#0e3ec7] hover:bg-blue-700 text-white font-bold text-xs py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
@@ -490,17 +559,14 @@ export const FileModal: React.FC<FileModalProps> = ({
                       </a>
                     ) : (
                       <>
-                        {previewUrl && (
-                          <a
-                            href={previewUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="bg-[#0e3ec7] hover:bg-blue-700 text-white font-bold text-xs py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
-                          >
-                            <ExternalLink className="w-4 h-4" />
-                            <span>Open File Directly</span>
-                          </a>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => openFileDirectly(file, unlockedPin)}
+                          className="bg-[#0e3ec7] hover:bg-blue-700 text-white font-bold text-xs py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                          <span>Open in New Tab</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleDownload(unlockedPin, false)}
@@ -556,7 +622,7 @@ export const FileModal: React.FC<FileModalProps> = ({
             </form>
           )}
 
-          {/* 4. DELETE TAB (Strict UI Privacy: Zero admin override details exposed) */}
+          {/* 4. DELETE TAB (Authenticated uploader/admin can delete directly; guests must supply uploader credentials) */}
           {actionTab === 'delete' && (
             <form
               onSubmit={(e) => {
@@ -566,39 +632,62 @@ export const FileModal: React.FC<FileModalProps> = ({
               className="space-y-4 bg-rose-50/40 border border-rose-200/80 rounded-2xl p-4"
               autoComplete="off"
             >
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                  <ProtectedShieldLockIcon className="w-3.5 h-3.5 text-rose-600" />
-                  <span>Uploader Authorization Required to Delete</span>
-                </label>
-                <p className="text-[11.5px] text-slate-600 leading-snug">
-                  Please enter the <strong>uploader's password or 6-character PIN</strong> to remove this study note from the public repository.
+              {isAdmin || isUploaderOwner ? (
+                <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+                  Signed in as <strong>{isAdmin ? 'Administrator' : 'Note Uploader'}</strong>. Confirm below to move{' '}
+                  <span className="font-bold text-slate-900">{fixMojibake(file.original_name)}</span> to the 48-hour admin recovery bin.
                 </p>
-                <input
-                  type="password"
-                  name="vault_del_pass_no_cache"
-                  autoFocus
-                  required
-                  autoComplete="new-password"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="Enter uploader PIN or password"
-                  value={inputPin}
-                  onChange={(e) => setInputPin(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-rose-500"
-                />
-              </div>
+              ) : (
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <ProtectedShieldLockIcon className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Uploader Authorization Required to Delete</span>
+                  </label>
+                  <p className="text-[11.5px] text-slate-600 leading-snug">
+                    Please enter the <strong>uploader&apos;s account password</strong> to remove this study note.
+                  </p>
+                  <input
+                    type="password"
+                    name="vault_del_pass_no_cache"
+                    autoFocus
+                    required
+                    autoComplete="new-password"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder="Enter uploader password"
+                    value={inputPin}
+                    onChange={(e) => setInputPin(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-rose-500"
+                  />
+                </div>
+              )}
 
               <button
                 type="submit"
-                disabled={isProcessing || !inputPin.trim()}
+                disabled={isProcessing || (!isAdmin && !isUploaderOwner && !inputPin.trim())}
                 className="w-full bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs py-2.5 rounded-xl transition shadow-xs flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{isProcessing ? 'Verifying & Deleting...' : 'Verify & Delete Note'}</span>
               </button>
             </form>
+          )}
+
+          {onReportNote && actionTab !== 'delete' && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onReportNote(file);
+                }}
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500 hover:text-rose-600 transition cursor-pointer"
+              >
+                <Flag className="w-3 h-3" />
+                <span>Report issue with this note</span>
+              </button>
+            </div>
           )}
 
           {/* Status Feedback Alerts */}

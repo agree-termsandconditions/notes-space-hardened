@@ -118,3 +118,83 @@ export function validateProtectionPin(
 
   return { valid: true };
 }
+
+export function validateGooglePasswordPolicy(pwd: string, empId?: string): { valid: boolean; error?: string } {
+  const clean = String(pwd || '').trim();
+  if (clean.length < 8) {
+    return { valid: false, error: 'Password Policy: Password must be at least 8 characters long.' };
+  }
+  if (!/[A-Z]/.test(clean)) {
+    return { valid: false, error: 'Password Policy: Password must contain at least one uppercase letter (A-Z).' };
+  }
+  if (!/[a-z]/.test(clean)) {
+    return { valid: false, error: 'Password Policy: Password must contain at least one lowercase letter (a-z).' };
+  }
+  if (!/[0-9]/.test(clean)) {
+    return { valid: false, error: 'Password Policy: Password must contain at least one number (0-9).' };
+  }
+  if (!/[^A-Za-z0-9]/.test(clean)) {
+    return { valid: false, error: 'Password Policy: Password must contain at least one symbol (e.g. !@#$%^&*).' };
+  }
+  if (empId && clean.toLowerCase() === `${String(empId).trim().toLowerCase()}@2027`) {
+    return { valid: false, error: 'New password cannot be the same as your initial default password.' };
+  }
+  return { valid: true };
+}
+
+export function isValidQuickPin(pin: string): boolean {
+  return /^(?=.*[a-zA-Z])(?=.*[0-9])[a-zA-Z0-9]{6}$/.test(String(pin || '').trim());
+}
+
+export function validateQuickPin(pin: string): { valid: boolean; error?: string } {
+  if (!isValidQuickPin(pin)) {
+    return {
+      valid: false,
+      error: 'Quick Login PIN must be exactly 6 alphanumeric characters (at least 1 letter and 1 number, no special characters).',
+    };
+  }
+  return { valid: true };
+}
+
+export function isSafeHttpUrl(rawUrl: unknown): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export const DANGEROUS_UPLOAD_EXTENSIONS = new Set([
+  'html',
+  'htm',
+  'xhtml',
+  'mhtml',
+  'svg',
+  'js',
+  'mjs',
+  'cjs',
+  'jsx',
+  'ts',
+  'tsx',
+  'exe',
+  'dll',
+  'bat',
+  'cmd',
+  'ps1',
+  'vbs',
+  'vbe',
+  'sh',
+  'bash',
+  'php',
+  'phtml',
+  'jsp',
+  'asp',
+  'aspx',
+  'msi',
+  'scr',
+  'jar',
+  'swf',
+  'xml',
+]);

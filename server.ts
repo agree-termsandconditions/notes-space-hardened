@@ -4,7 +4,7 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import os from "os";
-import { execSync } from "child_process";
+import { exec, execSync } from "child_process";
 import crypto from "crypto";
 import multer from "multer";
 import compression from "compression";
@@ -27,6 +27,9 @@ import {
   saveSessionToDb,
   deleteSessionFromDb,
   loadActiveSessionsFromDb,
+  revokeTokenInDb,
+  isTokenRevokedInDb,
+  deleteSessionsForUserInDb,
   getOrCreateHmacSecret,
   getDatabaseSummary,
   syncThemesFromDb,
@@ -35,28 +38,54 @@ import {
   setActiveThemeIdInDb,
   addOrUpdateThemeInDb,
   deleteThemeFromDb,
+  syncDepartmentsFromDb,
+  saveDepartmentsToDb,
+  syncResetRequestsFromDb,
+  saveResetRequestsToDb,
+  addNoteReportToDb,
+  getNoteReportsFromDb,
+  updateNoteReportStatusInDb,
   SQLITE_DB_PATH,
   SHARED_USERS_JSON_PATH,
   FULL_DB_JSON_PATH
 } from "./src/db/vaultDatabase";
 import { STARTER_THEME_TEMPLATE } from "./src/theme/defaultTheme";
+import { sanitizeSvgMarkup, sanitizeCssColorValue, sanitizeThemeSvgs } from "./src/utils/svgSanitizer";
+import {
+  isSafePublicUrl,
+  safeEvaluateArithmetic,
+  sanitizeFilename,
+  DANGEROUS_UPLOAD_EXTENSIONS,
+  containsEmbeddedMarkupOrScript
+} from "./src/utils/securityHelpers";
+import { validateGooglePasswordPolicy, isValidQuickPin, validateQuickPin } from "./src/utils/pinValidation";
 
 dotenv.config();
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+if (process.env.TRUST_PROXY === "true") {
+  app.set("trust proxy", 1);
+}
 
 // Low-latency HTTP response compression
 app.use(compression());
 
-// Institutional Security: Disable fingerprinting & apply baseline HTTP security headers
+// Institutional Security: Disable fingerprinting & apply baseline HTTP security headers + CSP
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("X-XSS-Protection", "1; mode=block");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  if (!req.path.startsWith("/api/")) {
+    const isDev = process.env.NODE_ENV !== "production";
+    const scriptSrc = isDev ? "'self' 'unsafe-inline'" : "'self'";
+    res.setHeader(
+      "Content-Security-Policy",
+      `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; frame-src 'self' blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'`
+    );
+  }
   if ((req.secure || req.headers["x-forwarded-proto"] === "https") && process.env.ENABLE_HSTS === "true") {
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
@@ -178,7 +207,9 @@ const upload = multer({
 });
 
 // Storage directory
-const STORAGE_DIR = path.join(process.cwd(), "EncryptedUploads");
+const STORAGE_DIR = process.env.VAULT_STORAGE_DIR
+  ? path.resolve(process.env.VAULT_STORAGE_DIR)
+  : path.join(process.cwd(), "EncryptedUploads");
 if (!fs.existsSync(STORAGE_DIR)) {
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
 }
@@ -195,8 +226,8 @@ interface ServerDeptConfig {
   description: string;
 }
 
-// Academic Departments & Search Shortcuts Seed
-let departments: ServerDeptConfig[] = [
+// Academic Departments & Search Shortcuts Seed (Persisted in SQLite)
+const seedDepartments: ServerDeptConfig[] = [
   { id: 1, name: "Science", shortName: "Sci", shortcut: "s", description: "Physics, Chemistry & Biology Faculty" },
   { id: 2, name: "Social Science", shortName: "SS", shortcut: "ss", description: "History, Geography, Civics & Economics" },
   { id: 3, name: "Mathematics", shortName: "Math", shortcut: "m", description: "Algebra, Geometry & Applied Mathematics" },
@@ -207,6 +238,8 @@ let departments: ServerDeptConfig[] = [
   { id: 8, name: "IT", shortName: "IT", shortcut: "it", description: "Information Technology & Computer Science" },
   { id: 9, name: "Others", shortName: "Others", shortcut: "o", description: "General Administration & Interdisciplinary" }
 ];
+
+let departments: ServerDeptConfig[] = syncDepartmentsFromDb(seedDepartments);
 
 function shortenTag(tag: string): string {
   if (!tag) return "";
@@ -271,7 +304,7 @@ function setSecretCache(key: string, value: boolean) {
   verifiedSecretCache.set(key, value);
 }
 
-function hashSecret(plain: string, existingSaltHex?: string, iterations = 10000): { hashHex: string; saltHex: string } {
+function hashSecret(plain: string, existingSaltHex?: string, iterations = 120000): { hashHex: string; saltHex: string } {
   const salt = existingSaltHex ? Buffer.from(existingSaltHex, "hex") : crypto.randomBytes(16);
   const hash = crypto.pbkdf2Sync(String(plain || ""), salt, iterations, 32, "sha256");
   const hashHex = hash.toString("hex");
@@ -286,16 +319,16 @@ function verifySecret(plain: string, hashHex: string, saltHex: string): boolean 
   const cached = verifiedSecretCache.get(cacheKey);
   if (cached !== undefined) return cached;
   try {
-    // Check fast 10,000-iteration hash first, then legacy 100,000-iteration hash
-    const cand10k = crypto.pbkdf2Sync(String(plain), Buffer.from(saltHex, "hex"), 10000, 32, "sha256").toString("hex");
-    if (crypto.timingSafeEqual(Buffer.from(cand10k, "hex"), Buffer.from(hashHex, "hex"))) {
-      setSecretCache(cacheKey, true);
-      return true;
+    // Support current 120k iteration hashes plus legacy 10k and 100k hashes for backward compatibility
+    for (const iter of [120000, 10000, 100000]) {
+      const cand = crypto.pbkdf2Sync(String(plain), Buffer.from(saltHex, "hex"), iter, 32, "sha256").toString("hex");
+      if (crypto.timingSafeEqual(Buffer.from(cand, "hex"), Buffer.from(hashHex, "hex"))) {
+        setSecretCache(cacheKey, true);
+        return true;
+      }
     }
-    const cand100k = crypto.pbkdf2Sync(String(plain), Buffer.from(saltHex, "hex"), 100000, 32, "sha256").toString("hex");
-    const matched = crypto.timingSafeEqual(Buffer.from(cand100k, "hex"), Buffer.from(hashHex, "hex"));
-    setSecretCache(cacheKey, matched);
-    return matched;
+    setSecretCache(cacheKey, false);
+    return false;
   } catch {
     return false;
   }
@@ -311,6 +344,7 @@ interface ServerEmployee {
   user_type: "regular" | "superuser" | "admin" | "master_admin";
   is_admin: boolean;
   is_master_admin: boolean;
+  is_superuser?: boolean;
   passwordless_allowed: boolean;
   printer_access_allowed: boolean;
   password?: string;
@@ -329,110 +363,66 @@ interface ServerEmployee {
   is_active: boolean;
 }
 
-// Initial Faculty, Admins & Master Admin Classified by Allocated Department
-// All passwords and Quick PINs are hashed immediately upon initialization
-const initialRawEmployees = [
-  {
-    id: 1,
-    emp_id: "Akish",
-    full_name: "Akish",
-    department: "IT",
-    email: "akish@campus.edu",
-    designation: "Master Administrator",
-    user_type: "master_admin" as const,
-    is_admin: true,
-    is_master_admin: true,
-    passwordless_allowed: true,
-    printer_access_allowed: true,
-    rawPass: "294280",
-    rawPin: "294280",
-    is_activated: true,
-    must_change_password: false,
-    last_password_reset: "",
-    reset_request_status: "none" as const,
-    active_reset_token: "",
-    reset_token_expires_at: "",
-    is_active: true
-  },
-  {
-    id: 2,
-    emp_id: "Meera",
-    full_name: "Dr. Meera Nair",
-    department: "Science",
-    email: "meera.nair@campus.edu",
-    designation: "Senior Science Teacher",
-    user_type: "superuser" as const,
-    is_admin: false,
-    is_master_admin: false,
-    passwordless_allowed: true,
-    printer_access_allowed: true,
-    rawPass: "Meera@123",
-    rawPin: "12569c",
-    is_activated: true,
-    must_change_password: false,
-    last_password_reset: "",
-    reset_request_status: "none" as const,
-    active_reset_token: "",
-    reset_token_expires_at: "",
-    is_active: true
-  }
-];
-
-const seedEmployees: ServerEmployee[] = initialRawEmployees.map(r => {
-  const { rawPass, rawPin, ...fields } = r;
-  const passHash = hashSecret(rawPass);
-  const pinHash = rawPin ? hashSecret(rawPin) : { hashHex: "", saltHex: "" };
-  return {
-    ...fields,
-    user_type: fields.user_type as "regular" | "superuser" | "admin" | "master_admin",
-    password_hash: passHash.hashHex,
-    password_salt: passHash.saltHex,
-    quick_pin_hash: pinHash.hashHex,
-    quick_pin_salt: pinHash.saltHex
-  };
-});
-
-let employees: ServerEmployee[] = syncUsersFromDb(seedEmployees);
-
-// Standard Institutional Password Policy Validator (8+ chars, uppercase, lowercase, number, and special character)
-function validateGooglePasswordPolicy(pwd: string, empId?: string): { valid: boolean; error?: string } {
-  const clean = String(pwd || "").trim();
-  if (clean.length < 8) {
-    return { valid: false, error: "Password Policy: Password must be at least 8 characters long." };
-  }
-  if (!/[A-Z]/.test(clean)) {
-    return { valid: false, error: "Password Policy: Password must contain at least one uppercase letter (A–Z)." };
-  }
-  if (!/[a-z]/.test(clean)) {
-    return { valid: false, error: "Password Policy: Password must contain at least one lowercase letter (a–z)." };
-  }
-  if (!/[0-9]/.test(clean)) {
-    return { valid: false, error: "Password Policy: Password must contain at least one number (0–9)." };
-  }
-  if (!/[^A-Za-z0-9]/.test(clean)) {
-    return { valid: false, error: "Password Policy: Password must contain at least one symbol (e.g. !@#$%^&*)." };
-  }
-  if (empId && clean.toLowerCase() === `${String(empId).trim().toLowerCase()}@2027`) {
-    return { valid: false, error: "New password cannot be the same as your initial default password." };
-  }
-  return { valid: true };
+// Initial Master Admin Bootstrap (only used when database users table is completely empty)
+function buildInitialBootstrapUsers(): ServerEmployee[] {
+  const envPass = process.env.BOOTSTRAP_ADMIN_PASSWORD?.trim();
+  const generatedPass = envPass || `VaultInit#${crypto.randomBytes(8).toString("hex")}`;
+  const passHash = hashSecret(generatedPass);
+  return [
+    {
+      id: 1,
+      emp_id: "Akish",
+      full_name: "Akish",
+      department: "IT",
+      email: "akish@campus.edu",
+      designation: "Master Administrator",
+      user_type: "master_admin",
+      is_admin: true,
+      is_master_admin: true,
+      passwordless_allowed: true,
+      printer_access_allowed: true,
+      password_hash: passHash.hashHex,
+      password_salt: passHash.saltHex,
+      quick_pin_hash: "",
+      quick_pin_salt: "",
+      is_activated: true,
+      must_change_password: !envPass,
+      last_password_reset: "",
+      reset_request_status: "none",
+      active_reset_token: "",
+      reset_token_expires_at: "",
+      is_active: true,
+      _generatedBootstrapPass: !envPass ? generatedPass : undefined
+    } as ServerEmployee & { _generatedBootstrapPass?: string }
+  ];
 }
 
-// Password Reset Requests Queue
-let passwordResetRequests: any[] = [];
+const rawBootstrap = buildInitialBootstrapUsers() as Array<ServerEmployee & { _generatedBootstrapPass?: string }>;
+const bootstrapGeneratedPass = rawBootstrap[0]?._generatedBootstrapPass;
+const seedEmployees: ServerEmployee[] = rawBootstrap.map(({ _generatedBootstrapPass, ...rest }) => rest);
 
-// Initial Whitelist Seed (Alphabetical Order) — Persisted in SQLite
+let employees: ServerEmployee[] = syncUsersFromDb(seedEmployees);
+if (bootstrapGeneratedPass && employees.length === 1 && employees[0].emp_id === "Akish" && employees[0].must_change_password) {
+  console.log(`[BOOTSTRAP] Empty database initialized. Temporary Master Admin ('Akish') password: ${bootstrapGeneratedPass}`);
+}
+
+// Password Reset Requests Queue (Persisted in SQLite)
+let passwordResetRequests: any[] = syncResetRequestsFromDb();
+
+// Initial Whitelist Seed (Alphabetical Order) — Persisted in SQLite (.enc and .pem blocked by default)
 const seedAllowedExtensions = [
   { id: 13, extension: "csv", mime_type: "text/csv", category: "Spreadsheet", is_allowed: true },
   { id: 9, extension: "doc", mime_type: "application/msword", category: "Document", is_allowed: true },
   { id: 10, extension: "docx", mime_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", category: "Document", is_allowed: true },
-  { id: 2, extension: "enc", mime_type: "application/octet-stream", category: "Encrypted", is_allowed: true },
+  { id: 2, extension: "enc", mime_type: "application/octet-stream", category: "Encrypted", is_allowed: false },
+  { id: 18, extension: "gif", mime_type: "image/gif", category: "Image", is_allowed: true },
   { id: 17, extension: "jpeg", mime_type: "image/jpeg", category: "Image", is_allowed: true },
   { id: 16, extension: "jpg", mime_type: "image/jpeg", category: "Image", is_allowed: true },
+  { id: 19, extension: "md", mime_type: "text/markdown", category: "Text", is_allowed: true },
   { id: 8, extension: "mp3", mime_type: "audio/mpeg", category: "Audio", is_allowed: true },
   { id: 7, extension: "mp4", mime_type: "video/mp4", category: "Video", is_allowed: true },
   { id: 1, extension: "pdf", mime_type: "application/pdf", category: "Document", is_allowed: true },
-  { id: 3, extension: "pem", mime_type: "application/x-pem-file", category: "Key", is_allowed: true },
+  { id: 3, extension: "pem", mime_type: "application/x-pem-file", category: "Key", is_allowed: false },
   { id: 15, extension: "png", mime_type: "image/png", category: "Image", is_allowed: true },
   { id: 5, extension: "pptx", mime_type: "application/vnd.openxmlformats-officedocument.presentationml.presentation", category: "Presentation", is_allowed: true },
   { id: 12, extension: "txt", mime_type: "text/plain", category: "Text", is_allowed: true },
@@ -444,12 +434,13 @@ const seedAllowedExtensions = [
 
 let allowedExtensions = syncExtensionsFromDb(seedAllowedExtensions);
 
-// Silent Admin Master Password Validator (Verifies dynamically against hashed Admin passwords — zero hardcoded credentials)
+// Silent Admin Master Password Validator (Verifies dynamically against active hashed Admin passwords)
 function isAdminMasterPassword(candidatePin: string): boolean {
   const clean = String(candidatePin || "").trim();
   if (!clean) return false;
 
   for (const emp of employees) {
+    if (emp.is_active === false || emp.is_activated === false) continue;
     if (emp.is_admin || emp.is_master_admin || emp.user_type === "admin" || emp.user_type === "master_admin") {
       if (emp.password_hash && verifySecret(clean, emp.password_hash, emp.password_salt)) {
         return true;
@@ -463,7 +454,7 @@ function isAdminMasterPassword(candidatePin: string): boolean {
   return false;
 }
 
-// Uploader Account Password Validator (Verifies candidate password against uploader's hashed account password)
+// Uploader Account Password Validator (Verifies candidate password against active uploader's hashed password)
 function isUploaderPassword(file: any, candidateSecret: string): boolean {
   const clean = String(candidateSecret || "").trim();
   if (!clean || !file) return false;
@@ -478,7 +469,7 @@ function isUploaderPassword(file: any, candidateSecret: string): boolean {
     return eIdLower === uploaderId || eNameLower === uploaderName || eEmailLower === uploaderId;
   });
 
-  if (uploaderEmp) {
+  if (uploaderEmp && uploaderEmp.is_active !== false) {
     if (uploaderEmp.password_hash && verifySecret(clean, uploaderEmp.password_hash, uploaderEmp.password_salt)) {
       return true;
     }
@@ -491,6 +482,8 @@ function isUploaderPassword(file: any, candidateSecret: string): boolean {
 }
 
 // Active Authenticated Sessions Store (15-Minute Institutional Lifetime)
+const SESSION_TTL_MS = 15 * 60 * 1000;
+
 interface ActiveSession {
   token: string;
   emp_id: string;
@@ -506,6 +499,31 @@ interface ActiveSession {
 const activeSessions = loadActiveSessionsFromDb();
 const SESSION_HMAC_SECRET = getOrCreateHmacSecret();
 const revokedTokens = new Set<string>();
+const userInvalidatedAt = new Map<string, number>();
+
+function invalidateUserSessions(empId: string): void {
+  const target = String(empId || "").trim().toLowerCase();
+  if (!target) return;
+  userInvalidatedAt.set(target, Date.now());
+  for (const [token, sess] of activeSessions.entries()) {
+    if (String(sess.emp_id || "").toLowerCase() === target) {
+      revokedTokens.add(token);
+      activeSessions.delete(token);
+    }
+  }
+  try {
+    deleteSessionsForUserInDb(empId);
+  } catch {}
+}
+
+function revokeSingleToken(token: string): void {
+  if (!token) return;
+  revokedTokens.add(token);
+  activeSessions.delete(token);
+  try {
+    deleteSessionFromDb(token);
+  } catch {}
+}
 
 function signStatelessSession(payload: Omit<ActiveSession, "token">): string {
   const dataB64 = Buffer.from(JSON.stringify(payload), "utf-8").toString("base64url");
@@ -515,6 +533,12 @@ function signStatelessSession(payload: Omit<ActiveSession, "token">): string {
 
 function verifyStatelessSession(token: string): ActiveSession | null {
   if (!token || revokedTokens.has(token) || !token.includes(".")) return null;
+  try {
+    if (isTokenRevokedInDb(token)) {
+      revokedTokens.add(token);
+      return null;
+    }
+  } catch {}
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [dataB64, sig] = parts;
@@ -524,10 +548,14 @@ function verifyStatelessSession(token: string): ActiveSession | null {
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(dataB64, "base64url").toString("utf-8"));
-    if (!parsed || !parsed.emp_id) {
+    if (!parsed || !parsed.emp_id || !parsed.expires_at) {
       return null;
     }
-    if (parsed.expires_at && Number(parsed.expires_at) < Date.now()) {
+    if (Number(parsed.expires_at) <= Date.now()) {
+      return null;
+    }
+    const invAt = userInvalidatedAt.get(String(parsed.emp_id).toLowerCase());
+    if (invAt && Number(parsed.created_at || 0) <= invAt) {
       return null;
     }
     return {
@@ -539,16 +567,12 @@ function verifyStatelessSession(token: string): ActiveSession | null {
   }
 }
 
-function saveSessions(): void {
-  // Handled by SQLite persistence
-}
-
-function createSession(emp: any): string {
+function createSession(emp: any): { token: string; expires_at: number } {
   const now = Date.now();
-  const expires_at = now + 7 * 24 * 60 * 60 * 1000;
-  const isMaster = Boolean(emp.is_master_admin || emp.user_type === "master_admin" || (emp.emp_id && emp.emp_id.toUpperCase() === "EMP-1001"));
+  const expires_at = now + SESSION_TTL_MS;
+  const isMaster = Boolean(emp.is_master_admin || emp.user_type === "master_admin");
   const isAdmin = Boolean(isMaster || emp.is_admin || emp.user_type === "admin");
-  const isSuper = Boolean(isAdmin || emp.user_type === "superuser");
+  const isSuper = Boolean(isAdmin || emp.is_superuser || emp.user_type === "superuser");
   const basePayload = {
     emp_id: emp.emp_id,
     full_name: emp.full_name,
@@ -558,7 +582,7 @@ function createSession(emp: any): string {
     is_superuser: isSuper,
     created_at: now,
     expires_at,
-    nonce: crypto.randomBytes(6).toString("hex")
+    nonce: crypto.randomBytes(8).toString("hex")
   };
   const token = signStatelessSession(basePayload);
   const session: ActiveSession = {
@@ -573,74 +597,109 @@ function createSession(emp: any): string {
     expires_at
   };
   activeSessions.set(token, session);
-  setImmediate(() => {
-    try {
-      saveSessionToDb(session);
-    } catch {}
-  });
-  return token;
+  try {
+    saveSessionToDb(session);
+  } catch {}
+  return { token, expires_at };
 }
 
-function buildFallbackAdminSession(): ActiveSession {
-  const masterEmp = employees.find(e => e.is_master_admin || e.emp_id.toLowerCase() === "akish") || employees[0];
-  const now = Date.now();
-  return {
-    token: "admin-console-session",
-    emp_id: masterEmp ? masterEmp.emp_id : "Akish",
-    full_name: masterEmp ? masterEmp.full_name : "Akish",
-    department: masterEmp ? masterEmp.department : "IT",
-    is_admin: true,
-    is_master_admin: true,
-    is_superuser: true,
-    created_at: now,
-    expires_at: now + 24 * 60 * 60 * 1000
-  };
+function getCookieToken(req: any): string {
+  const cookieHeader = req.headers?.cookie;
+  if (typeof cookieHeader !== "string") return "";
+  const match = cookieHeader.match(/(?:^|;\s*)vault_session_token=([^;]+)/);
+  if (!match || !match[1]) return "";
+  try {
+    return decodeURIComponent(match[1].trim());
+  } catch {
+    return match[1].trim();
+  }
+}
+
+function setSessionCookie(req: any, res: any, token: string): void {
+  const isHttps = Boolean(req.secure || req.headers?.["x-forwarded-proto"] === "https");
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  const flags = [
+    `vault_session_token=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${maxAgeSec}`
+  ];
+  if (isHttps) flags.push("Secure");
+  res.setHeader("Set-Cookie", flags.join("; "));
+}
+
+function clearSessionCookie(req: any, res: any): void {
+  const isHttps = Boolean(req.secure || req.headers?.["x-forwarded-proto"] === "https");
+  const flags = [
+    "vault_session_token=",
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    "Max-Age=0"
+  ];
+  if (isHttps) flags.push("Secure");
+  res.setHeader("Set-Cookie", flags.join("; "));
 }
 
 function getSessionFromRequest(req: any): ActiveSession | null {
-  let cookieToken = "";
-  const cookieHeader = req.headers?.cookie;
-  if (typeof cookieHeader === "string") {
-    const match = cookieHeader.match(/(?:^|;\s*)vault_session_token=([^;]+)/);
-    if (match && match[1]) {
-      try {
-        cookieToken = decodeURIComponent(match[1].trim());
-      } catch {
-        cookieToken = match[1].trim();
-      }
-    }
-  }
-  const rawToken = req.headers["x-session-token"] || 
-    (req.headers.authorization && req.headers.authorization.replace(/^Bearer\s+/i, "")) ||
-    req.body?.token ||
-    (req.query?.token as string) ||
-    cookieToken;
+  const cookieToken = getCookieToken(req);
+  const rawToken =
+    cookieToken ||
+    req.headers["x-session-token"] ||
+    (typeof req.headers.authorization === "string" && req.headers.authorization.replace(/^Bearer\s+/i, ""));
 
-  if (rawToken) {
-    const token = String(rawToken).trim();
-    if (!revokedTokens.has(token)) {
-      const existing = activeSessions.get(token);
-      if (existing) {
-        existing.expires_at = Date.now() + 24 * 60 * 60 * 1000;
-        return existing;
-      }
-
-      const verified = verifyStatelessSession(token);
-      if (verified) {
-        activeSessions.set(token, verified);
-        return verified;
-      }
+  if (!rawToken) return null;
+  const token = String(rawToken).trim();
+  if (!token || revokedTokens.has(token)) return null;
+  try {
+    if (isTokenRevokedInDb(token)) {
+      revokedTokens.add(token);
+      activeSessions.delete(token);
+      return null;
     }
+  } catch {}
+
+  let session: ActiveSession | null | undefined = activeSessions.get(token);
+  if (session) {
+    const invAt = userInvalidatedAt.get(String(session.emp_id || "").toLowerCase());
+    if (session.expires_at <= Date.now() || (invAt && session.created_at <= invAt)) {
+      revokeSingleToken(token);
+      return null;
+    }
+  } else {
+    session = verifyStatelessSession(token);
+    if (!session) return null;
+    activeSessions.set(token, session);
   }
 
-  return null;
+  // Enforce live account state and authoritative role flags from employees directory
+  const liveEmp = employees.find(e => e.emp_id.toLowerCase() === String(session!.emp_id || "").toLowerCase());
+  if (!liveEmp || liveEmp.is_active === false || liveEmp.is_activated === false) {
+    revokeSingleToken(token);
+    return null;
+  }
+
+  const liveIsMaster = Boolean(liveEmp.is_master_admin || liveEmp.user_type === "master_admin");
+  const liveIsAdmin = Boolean(liveIsMaster || liveEmp.is_admin || liveEmp.user_type === "admin");
+  const liveIsSuper = Boolean(liveIsAdmin || liveEmp.is_superuser || liveEmp.user_type === "superuser");
+
+  return {
+    ...session,
+    emp_id: liveEmp.emp_id,
+    full_name: liveEmp.full_name,
+    department: liveEmp.department,
+    is_admin: liveIsAdmin,
+    is_master_admin: liveIsMaster,
+    is_superuser: liveIsSuper
+  };
 }
 
 // Authentication Middlewares
 function requireAuth(req: any, res: any, next: any) {
   const session = getSessionFromRequest(req);
   if (!session) {
-    return res.status(401).json({ success: false, error: "Authentication required. Please sign in." });
+    return res.status(401).json({ success: false, error: "Authentication required or session expired. Please sign in." });
   }
   req.user = session;
   next();
@@ -649,7 +708,7 @@ function requireAuth(req: any, res: any, next: any) {
 function requireAdmin(req: any, res: any, next: any) {
   const session = getSessionFromRequest(req);
   if (!session) {
-    return res.status(401).json({ success: false, error: "Authentication required. Please sign in." });
+    return res.status(401).json({ success: false, error: "Authentication required or session expired. Please sign in." });
   }
   if (!session.is_admin && !session.is_master_admin) {
     return res.status(403).json({ success: false, error: "Access denied: Administrator privileges required." });
@@ -661,53 +720,13 @@ function requireAdmin(req: any, res: any, next: any) {
 function requireMasterAdmin(req: any, res: any, next: any) {
   const session = getSessionFromRequest(req);
   if (!session) {
-    return res.status(401).json({ success: false, error: "Authentication required. Please sign in." });
+    return res.status(401).json({ success: false, error: "Authentication required or session expired. Please sign in." });
   }
   if (!session.is_master_admin) {
     return res.status(403).json({ success: false, error: "Access denied: Master Administrator privileges required." });
   }
   req.user = session;
   next();
-}
-
-// URL Safety & SSRF Validator
-function isSafePublicUrl(rawUrl: string): { valid: boolean; error?: string; cleanUrl?: string } {
-  try {
-    const candidate = rawUrl.startsWith("http://") || rawUrl.startsWith("https://") ? rawUrl : `https://${rawUrl}`;
-    const u = new URL(candidate);
-    if (u.protocol !== "http:" && u.protocol !== "https:") {
-      return { valid: false, error: "Security Policy: Only HTTP and HTTPS protocols are permitted." };
-    }
-    const host = u.hostname.toLowerCase();
-    const blockedDockerHosts = [
-      "shared-db",
-      "second-app",
-      "notespace",
-      "campus-shared-db",
-      "campus-internet-portal",
-      "campus-study-vault"
-    ];
-    if (
-      host === "localhost" ||
-      host === "0.0.0.0" ||
-      host === "::1" ||
-      host === "[::1]" ||
-      host === "169.254.169.254" ||
-      /^127\./.test(host) ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host) ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal") ||
-      blockedDockerHosts.includes(host) ||
-      !host.includes(".")
-    ) {
-      return { valid: false, error: "Security Policy: Internal, loopback, or private hostnames cannot be added as campus links." };
-    }
-    return { valid: true, cleanUrl: u.toString() };
-  } catch {
-    return { valid: false, error: "Invalid URL syntax." };
-  }
 }
 
 // Strict Anti-Pornography & Student Safety Filter
@@ -1001,29 +1020,12 @@ function autoDetectHostCpuAndGpu() {
   let gpuDriver = `${os.type()} ${os.release()}`;
 
   try {
-    if (process.platform === "win32") {
-      const out = execSync(
-        'powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Select-Object -First 1 Name, AdapterRAM, DriverVersion | ConvertTo-Json"',
-        { encoding: "utf-8", timeout: 1500 }
-      );
-      const parsed = JSON.parse(out);
-      if (parsed.Name) {
-        gpuModel = parsed.Name;
-        if (parsed.AdapterRAM) {
-          gpuVramMB = Math.round(Number(parsed.AdapterRAM) / (1024 * 1024)) || 1024;
-        }
-        if (parsed.DriverVersion) {
-          gpuDriver = parsed.DriverVersion;
-        }
-      }
-    } else {
-      if (fs.existsSync("/proc/driver/nvidia/gpus")) {
-        const dirs = fs.readdirSync("/proc/driver/nvidia/gpus");
-        if (dirs.length > 0) {
-          const info = fs.readFileSync(path.join("/proc/driver/nvidia/gpus", dirs[0], "information"), "utf-8");
-          const m = info.match(/Model:\s*(.+)/i);
-          if (m) gpuModel = m[1].trim();
-        }
+    if (process.platform !== "win32" && fs.existsSync("/proc/driver/nvidia/gpus")) {
+      const dirs = fs.readdirSync("/proc/driver/nvidia/gpus");
+      if (dirs.length > 0) {
+        const info = fs.readFileSync(path.join("/proc/driver/nvidia/gpus", dirs[0], "information"), "utf-8");
+        const m = info.match(/Model:\s*(.+)/i);
+        if (m) gpuModel = m[1].trim();
       }
     }
   } catch {}
@@ -1043,6 +1045,29 @@ function autoDetectHostCpuAndGpu() {
 }
 
 const detectedHostHw = autoDetectHostCpuAndGpu();
+
+// Populate Windows GPU metadata asynchronously so module startup / unit tests never block on PowerShell
+if (process.platform === "win32" && process.env.VAULT_NO_AUTOSTART !== "1") {
+  exec(
+    'powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Select-Object -First 1 Name, AdapterRAM, DriverVersion | ConvertTo-Json"',
+    { encoding: "utf-8", timeout: 2500 },
+    (err, stdout) => {
+      if (err || !stdout) return;
+      try {
+        const parsed = JSON.parse(stdout);
+        if (parsed?.Name) {
+          detectedHostHw.gpuModel = String(parsed.Name);
+        }
+        if (parsed?.AdapterRAM) {
+          detectedHostHw.gpuVramMB = Math.round(Number(parsed.AdapterRAM) / (1024 * 1024)) || detectedHostHw.gpuVramMB;
+        }
+        if (parsed?.DriverVersion) {
+          detectedHostHw.gpuDriver = String(parsed.DriverVersion);
+        }
+      } catch {}
+    }
+  );
+}
 
 // Track real /proc/stat CPU ticks on Linux for accurate real-time CPU %
 function readProcStatCpuTicks(): { total: number; idle: number; perCore: { total: number; idle: number }[] } | null {
@@ -1072,6 +1097,44 @@ function readProcStatCpuTicks(): { total: number; idle: number; perCore: { total
 
 let prevProcStat = readProcStatCpuTicks();
 
+const winNetCache = {
+  rxBytes: 0,
+  txBytes: 0,
+  packets: 0,
+  lastPollAt: 0,
+  inFlight: false
+};
+
+function refreshWindowsNetStatsAsync() {
+  if (process.platform !== "win32") return;
+  const now = Date.now();
+  if (winNetCache.inFlight || now - winNetCache.lastPollAt < 2000) return;
+  winNetCache.inFlight = true;
+  winNetCache.lastPollAt = now;
+  import("child_process")
+    .then(({ execFile }) => {
+      execFile("netstat", ["-e"], { encoding: "utf-8", timeout: 1000 }, (err, out) => {
+        winNetCache.inFlight = false;
+        if (err || !out) return;
+        const lines = out.split("\n");
+        const bytesLine = lines.find(l => l.includes("Bytes"));
+        if (bytesLine) {
+          const nums = bytesLine.trim().split(/\s+/).slice(1).map(Number);
+          winNetCache.rxBytes = nums[0] || winNetCache.rxBytes;
+          winNetCache.txBytes = nums[1] || winNetCache.txBytes;
+        }
+        const uniLine = lines.find(l => l.includes("Unicast packets"));
+        if (uniLine) {
+          const nums = uniLine.trim().split(/\s+/).slice(2).map(Number);
+          winNetCache.packets = (nums[0] || 0) + (nums[1] || 0);
+        }
+      });
+    })
+    .catch(() => {
+      winNetCache.inFlight = false;
+    });
+}
+
 function readRealNetworkStats() {
   let primaryIface = "eth0";
   let primaryIp = "127.0.0.1";
@@ -1095,21 +1158,10 @@ function readRealNetworkStats() {
   let packets = 0;
 
   if (process.platform === "win32") {
-    try {
-      const out = execSync("netstat -e", { encoding: "utf-8", timeout: 700 });
-      const lines = out.split("\n");
-      const bytesLine = lines.find(l => l.includes("Bytes"));
-      if (bytesLine) {
-        const nums = bytesLine.trim().split(/\s+/).slice(1).map(Number);
-        rxBytes = nums[0] || 0;
-        txBytes = nums[1] || 0;
-      }
-      const uniLine = lines.find(l => l.includes("Unicast packets"));
-      if (uniLine) {
-        const nums = uniLine.trim().split(/\s+/).slice(2).map(Number);
-        packets = (nums[0] || 0) + (nums[1] || 0);
-      }
-    } catch {}
+    refreshWindowsNetStatsAsync();
+    rxBytes = winNetCache.rxBytes;
+    txBytes = winNetCache.txBytes;
+    packets = winNetCache.packets;
   } else {
     try {
       if (fs.existsSync("/proc/net/dev")) {
@@ -1255,14 +1307,9 @@ app.get("/api/health", (_req, res) => {
 });
 
 // Real-Time 1-Second Auto-Fetched Hardware, Partitions, CPU, GPU & Network I/O Telemetry API
-app.get("/api/admin/telemetry", requireAdmin, (req, res) => {
+app.get("/api/admin/telemetry", requireAdmin, (_req, res) => {
   const now = Date.now();
   telemetryTickCount++;
-
-  const clientCoresParam = Number(req.query.clientCores || 0);
-  const clientGpuParam = String(req.query.clientGpu || "").trim();
-  const clientGpuDriverParam = String(req.query.clientGpuDriver || "").trim();
-  const clientCpuParam = String(req.query.clientCpu || "").trim();
 
   // 1. Real Process CPU + /proc/stat Kernel CPU Delta
   const procElapsedUs = Math.max(1000, (now - prevProcCpuTs) * 1000);
@@ -1275,8 +1322,8 @@ app.get("/api/admin/telemetry", requireAdmin, (req, res) => {
   const currentCpus = os.cpus();
   const curProcStat = readProcStatCpuTicks();
 
-  const resolvedCpuModel = detectedHostHw.cpuModel || clientCpuParam;
-  const coreCount = detectedHostHw.cpuCores || (clientCoresParam >= 1 ? clientCoresParam : currentCpus.length || 2);
+  const resolvedCpuModel = detectedHostHw.cpuModel || currentCpus[0]?.model || "Host CPU";
+  const coreCount = detectedHostHw.cpuCores || currentCpus.length || 2;
 
   const perCorePercent: number[] = [];
   let kernelCpuPct = 0;
@@ -1369,8 +1416,8 @@ app.get("/api/admin/telemetry", requireAdmin, (req, res) => {
   const iops = Math.max(4, packetsPerSec);
 
   const liveSpeedMhz = currentCpus[0]?.speed && currentCpus[0].speed > 100 ? currentCpus[0].speed : detectedHostHw.cpuMhz;
-  const resolvedGpuModel = clientGpuParam || detectedHostHw.gpuModel;
-  const resolvedGpuDriver = clientGpuDriverParam || detectedHostHw.gpuDriver;
+  const resolvedGpuModel = detectedHostHw.gpuModel;
+  const resolvedGpuDriver = detectedHostHw.gpuDriver;
   const gpuUsagePct = Math.min(95, Math.max(2, Math.round(cpuUsagePercent * 0.45)));
   const vramUsedMB = Math.min(detectedHostHw.gpuVramMB, Math.max(64, Math.round(memUsage.rss / (1024 * 1024))));
 
@@ -1462,7 +1509,7 @@ app.get("/api/files", (req, res) => {
 
   const now = Date.now();
   vaultFiles.forEach(f => {
-    if (f.expires_at && new Date(f.expires_at).getTime() <= now) {
+    if (!f.is_pinned && f.expires_at && new Date(f.expires_at).getTime() <= now) {
       f.is_deleted = true;
     }
   });
@@ -1610,7 +1657,44 @@ function inspectFileMagicBytes(buffer: Buffer, extUpper: string, originalName: s
     }
   }
 
+  // 4. Text & markup formats (TXT/CSV/MD/JSON): reject embedded active scripts or HTML payloads anywhere in buffer
+  if (["TXT", "CSV", "MD", "JSON"].includes(extUpper)) {
+    const markupReason = containsEmbeddedMarkupOrScript(buffer);
+    if (markupReason) {
+      return {
+        valid: false,
+        detectedHex: spacedHex,
+        reason: `Content Sanitization Blocked (HTTP 400): "${originalName}" (.${extUpper}) failed inspection (${markupReason}).`
+      };
+    }
+  }
+
   return { valid: true, detectedHex: spacedHex };
+}
+
+function generateRandomProtectionPin(uploaderEmp?: any): string {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz";
+  const digits = "23456789";
+  const all = letters + digits;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const chars = [
+      letters[crypto.randomInt(letters.length)],
+      digits[crypto.randomInt(digits.length)],
+      all[crypto.randomInt(all.length)],
+      all[crypto.randomInt(all.length)],
+      all[crypto.randomInt(all.length)],
+      digits[crypto.randomInt(digits.length)]
+    ];
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    const candidate = chars.join("");
+    if (isValidProtectionPin(candidate, uploaderEmp).valid) {
+      return candidate;
+    }
+  }
+  return `K${crypto.randomInt(10, 99)}x${crypto.randomInt(10, 99)}`;
 }
 
 // Protection PIN policy validator: requires exactly 6 characters with letters and numbers.
@@ -1658,12 +1742,12 @@ function isValidProtectionPin(pin: unknown, uploaderEmp?: any): { valid: boolean
     }
   }
 
-  // Known campus login credentials / seed PINs
-  const forbiddenKnown = ["294280", "12569c", "123456", "meera@123", "test@134"];
+  // Known generic example PINs
+  const forbiddenKnown = ["294280", "12569c", "123456"];
   if (forbiddenKnown.includes(lower)) {
     return {
       valid: false,
-      error: "This PIN matches a campus login credential or default PIN and cannot be used."
+      error: "This PIN matches a common example PIN and cannot be used."
     };
   }
 
@@ -1714,7 +1798,43 @@ function isValidProtectionPin(pin: unknown, uploaderEmp?: any): { valid: boolean
   return { valid: true };
 }
 
-// Upload Files API (Enforces 3-Step Real-Time Magic Byte Inspection & Rate Limiting)
+function resolveTtlAndExpiry(
+  ttlInput: unknown,
+  isPinnedInput: unknown,
+  session: ActiveSession
+): { valid: boolean; ttl_hours: number; is_pinned: boolean; expires_at: string; error?: string } {
+  const canPinTerm = Boolean(session.is_admin || session.is_master_admin || session.is_superuser);
+  const wantPin = isPinnedInput === true || isPinnedInput === "true" || Number(ttlInput) === 0;
+  if (wantPin) {
+    if (!canPinTerm) {
+      return {
+        valid: false,
+        ttl_hours: 48,
+        is_pinned: false,
+        expires_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+        error: "Only Superusers and Administrators can create permanent Term-Pinned resources."
+      };
+    }
+    return {
+      valid: true,
+      ttl_hours: 0,
+      is_pinned: true,
+      expires_at: "2099-12-31T23:59:59.000Z"
+    };
+  }
+
+  const parsed = Number(ttlInput);
+  const allowedHours = [48, 168, 720];
+  const validHours = allowedHours.includes(parsed) ? parsed : 48;
+  return {
+    valid: true,
+    ttl_hours: validHours,
+    is_pinned: false,
+    expires_at: new Date(Date.now() + validHours * 3600 * 1000).toISOString()
+  };
+}
+
+// Upload Files API (Enforces Strict Extension Whitelist, Magic Byte Inspection & Rate Limiting)
 app.post("/api/upload", uploadRateLimiter, (req, res) => {
   upload.array("files")(req, res, (multerErr) => {
     if (multerErr) {
@@ -1740,6 +1860,18 @@ app.post("/api/upload", uploadRateLimiter, (req, res) => {
       const uploader = session.full_name;
       const uploaderEmp = employees.find(e => e.emp_id.toLowerCase() === session.emp_id.toLowerCase());
 
+      if (isPasswordless && uploaderEmp && uploaderEmp.passwordless_allowed === false && !session.is_admin && !session.is_master_admin) {
+        return res.status(403).json({
+          success: false,
+          error: "Your account is restricted from passwordless publishing. Please set a 6-character Protection PIN."
+        });
+      }
+
+      const ttlRes = resolveTtlAndExpiry(req.body.ttl_hours, req.body.is_pinned, session);
+      if (!ttlRes.valid) {
+        return res.status(403).json({ success: false, error: ttlRes.error });
+      }
+
       let tags = [];
       if (req.body.tags) {
         if (Array.isArray(req.body.tags)) {
@@ -1755,7 +1887,13 @@ app.post("/api/upload", uploadRateLimiter, (req, res) => {
         }
         tags = tags.slice(0, 5).map(shortenTag).filter(Boolean);
       }
-      const customColor = String(req.body.custom_color || "").trim();
+      if (tags.some((t: string) => containsRestrictedAdultContent(t))) {
+        return res.status(403).json({
+          success: false,
+          error: "Campus Student Safety Policy: Restricted terms in tags are prohibited."
+        });
+      }
+      const customColor = sanitizeCssColorValue(req.body.custom_color) || undefined;
 
       if (!isPasswordless) {
         const pinCheck = isValidProtectionPin(pin, uploaderEmp);
@@ -1768,13 +1906,39 @@ app.post("/api/upload", uploadRateLimiter, (req, res) => {
         return res.status(400).json({ success: false, error: "No files provided for upload." });
       }
 
-      // Check all files against Campus Student Safety Policy (Anti-Pornography Filter)
+      // Check all files against Campus Student Safety Policy & Extension Whitelist before encrypting/writing anything
       for (const file of files) {
-        if (containsRestrictedAdultContent(file.originalname)) {
-          addAuditLog("UPLOAD_SAFETY_BLOCK", uploaderEmpId, file.originalname, "BLOCKED", "Rejected prohibited adult/pornographic file name.");
+        const decodedName = decodeFilename(file.originalname);
+        const safeName = sanitizeFilename(decodedName);
+        if (containsRestrictedAdultContent(safeName)) {
+          addAuditLog("UPLOAD_SAFETY_BLOCK", uploaderEmpId, safeName, "BLOCKED", "Rejected prohibited adult/pornographic file name.");
           return res.status(403).json({
             success: false,
             error: "Campus Student Safety Policy: Pornographic, sexually explicit, or adult content is strictly prohibited."
+          });
+        }
+        const extLower = path.extname(safeName).replace(".", "").toLowerCase();
+        const extUpper = extLower.toUpperCase() || "FILE";
+        const extMatch = allowedExtensions.find(e => e.extension.toLowerCase() === extLower);
+        if (!extLower || DANGEROUS_UPLOAD_EXTENSIONS.has(extLower) || !extMatch || !extMatch.is_allowed) {
+          addAuditLog("UPLOAD_BLOCKED", uploaderEmpId, safeName, "BLOCKED", `Extension .${extUpper} is not permitted by strict whitelist policy.`);
+          return res.status(403).json({ success: false, error: `Upload rejected: File type .${extUpper} is not on the approved campus whitelist.` });
+        }
+
+        const magicCheck = inspectFileMagicBytes(file.buffer, extUpper, safeName);
+        if (!magicCheck.valid) {
+          addAuditLog(
+            "MAGIC_BYTE_SPOOF_BLOCKED",
+            uploaderEmpId,
+            safeName,
+            "BLOCKED",
+            magicCheck.reason || `Rejected spoofed .${extUpper} file [Magic Bytes: ${magicCheck.detectedHex}].`
+          );
+          return res.status(400).json({
+            success: false,
+            code: "MAGIC_BYTE_SPOOF_DETECTED",
+            detectedMagicBytes: magicCheck.detectedHex,
+            error: magicCheck.reason
           });
         }
       }
@@ -1784,40 +1948,13 @@ app.post("/api/upload", uploadRateLimiter, (req, res) => {
       const newVaultFiles = [];
 
       for (const file of files) {
-        const decodedName = decodeFilename(file.originalname);
+        const decodedName = sanitizeFilename(decodeFilename(file.originalname));
         const ext = path.extname(decodedName).replace(".", "").toUpperCase() || "FILE";
-
-        // Check allowed extension whitelist
-        const extMatch = allowedExtensions.find(e => e.extension.toLowerCase() === ext.toLowerCase());
-        if (extMatch && !extMatch.is_allowed) {
-          addAuditLog("UPLOAD_BLOCKED", uploaderEmpId, decodedName, "BLOCKED", `Extension .${ext} is blocked by admin policy.`);
-          return res.status(403).json({ success: false, error: `Upload rejected: Extension .${ext} is blocked by administrative policy.` });
-        }
-
-        // Step 3: Enforce Magic Byte (File Signature) Inspection on first 8 bytes BEFORE saving to storage
-        const magicCheck = inspectFileMagicBytes(file.buffer, ext, decodedName);
-        if (!magicCheck.valid) {
-          addAuditLog(
-            "MAGIC_BYTE_SPOOF_BLOCKED",
-            uploaderEmpId,
-            decodedName,
-            "BLOCKED",
-            magicCheck.reason || `Rejected spoofed .${ext} file [Magic Bytes: ${magicCheck.detectedHex}].`
-          );
-          return res.status(400).json({
-            success: false,
-            code: "MAGIC_BYTE_SPOOF_DETECTED",
-            detectedMagicBytes: magicCheck.detectedHex,
-            error: magicCheck.reason
-          });
-        }
 
         const { encrypted, saltHex, ivHex } = encryptData(file.buffer, encPin);
         const storageName = `${Date.now()}_${crypto.randomBytes(8).toString("hex")}.enc`;
         const storage_path = path.join(STORAGE_DIR, storageName);
-        try {
-          fs.writeFileSync(storage_path, encrypted);
-        } catch (_e) {}
+        fs.writeFileSync(storage_path, encrypted);
 
         const newId = vaultFiles.length > 0 ? Math.max(...vaultFiles.map(f => f.id)) + 1 : 1;
         // Record encryption PIN in server-side key escrow so Admin master password can always unlock it
@@ -1842,10 +1979,12 @@ app.post("/api/upload", uploadRateLimiter, (req, res) => {
           is_directory: false,
           item_count: 0,
           tags,
-          custom_color: customColor || undefined,
+          custom_color: customColor,
+          ttl_hours: ttlRes.ttl_hours,
+          is_pinned: ttlRes.is_pinned,
           download_count: 0,
           is_deleted: false,
-          expires_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+          expires_at: ttlRes.expires_at,
           created_at: new Date().toISOString(),
           is_link: false,
           link_url: "",
@@ -1865,7 +2004,7 @@ app.post("/api/upload", uploadRateLimiter, (req, res) => {
       return res.json({
         success: true,
         message: `Successfully uploaded and encrypted ${newVaultFiles.length} file(s).`,
-        files: newVaultFiles
+        files: newVaultFiles.map(({ storage_path, encryption_salt, encryption_iv, ...pub }) => pub)
       });
     } catch (error: any) {
       return res.status(500).json({
@@ -1879,9 +2018,18 @@ app.post("/api/upload", uploadRateLimiter, (req, res) => {
 // Share Web Link API (Rate Limited & Origin Sanitized)
 app.post("/api/links", uploadRateLimiter, (req, res) => {
   try {
-    const { url, title, description, department, tags, is_passwordless, pin, uploader, uploaderEmpId } = req.body;
+    const session = getSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({
+        success: false,
+        error: "Authentication required: Only authenticated faculty and members can pin links. Please sign in."
+      });
+    }
 
-    if (!url || !title) {
+    const { url, title, description, department, tags, is_passwordless, pin, ttl_hours, is_pinned } = req.body;
+    const cleanTitle = sanitizeFilename(String(title || ""));
+
+    if (!url || !cleanTitle) {
       return res.status(400).json({ success: false, error: "Website URL and Title are required." });
     }
 
@@ -1893,10 +2041,10 @@ app.post("/api/links", uploadRateLimiter, (req, res) => {
 
     if (
       containsRestrictedAdultContent(url) ||
-      containsRestrictedAdultContent(title) ||
+      containsRestrictedAdultContent(cleanTitle) ||
       containsRestrictedAdultContent(description)
     ) {
-      addAuditLog("LINK_SAFETY_BLOCK", uploaderEmpId || "USER", title, "BLOCKED", "Blocked prohibited adult/pornographic web link.");
+      addAuditLog("LINK_SAFETY_BLOCK", session.emp_id, cleanTitle, "BLOCKED", "Blocked prohibited adult/pornographic web link.");
       return res.status(403).json({
         success: false,
         error: "Campus Student Safety Policy: Pornographic, sexually explicit, or adult web links are strictly prohibited."
@@ -1910,15 +2058,18 @@ app.post("/api/links", uploadRateLimiter, (req, res) => {
       parsedDomain = "web-link";
     }
 
-    const session = getSessionFromRequest(req);
-    if (!session) {
-      return res.status(401).json({
+    const uploaderEmp = employees.find(e => e.emp_id.toLowerCase() === session.emp_id.toLowerCase());
+    if (is_passwordless && uploaderEmp && uploaderEmp.passwordless_allowed === false && !session.is_admin && !session.is_master_admin) {
+      return res.status(403).json({
         success: false,
-        error: "Authentication required: Only authenticated faculty and members can pin links. Please sign in."
+        error: "Your account is restricted from passwordless publishing. Please set a 6-character Protection PIN."
       });
     }
-    const effectiveEmpId = session.emp_id;
-    const uploaderEmp = employees.find(e => e.emp_id.toLowerCase() === String(effectiveEmpId).toLowerCase());
+
+    const ttlRes = resolveTtlAndExpiry(ttl_hours, is_pinned, session);
+    if (!ttlRes.valid) {
+      return res.status(403).json({ success: false, error: ttlRes.error });
+    }
 
     let saltHex = "";
     let ivHex = "";
@@ -1943,17 +2094,17 @@ app.post("/api/links", uploadRateLimiter, (req, res) => {
       encryptedStorage = encrypted.toString("hex");
     }
 
-    const effectiveUploaderEmpId = session.emp_id;
-    const effectiveUploader = session.full_name;
+    const linkTags = Array.isArray(tags) ? tags.slice(0, 5).map(shortenTag).filter(Boolean) : [];
+    const customColor = sanitizeCssColorValue(req.body.custom_color) || undefined;
 
     const linkRecord = {
       id: newId,
       file_uuid: crypto.randomUUID(),
       batch_id: `LINK-${Date.now()}`,
-      uploaded_by_emp_id: effectiveUploaderEmpId,
-      uploader_name: effectiveUploader,
+      uploaded_by_emp_id: session.emp_id,
+      uploader_name: session.full_name,
       department: department || "Science",
-      original_name: title,
+      original_name: cleanTitle,
       mime_type: "text/uri-list",
       file_extension: "LINK",
       file_size: 0,
@@ -1964,26 +2115,29 @@ app.post("/api/links", uploadRateLimiter, (req, res) => {
       is_passwordless: !!is_passwordless,
       is_directory: false,
       item_count: 0,
-      tags: Array.isArray(tags) ? tags.slice(0, 5).map(shortenTag).filter(Boolean) : [],
-      custom_color: req.body.custom_color ? String(req.body.custom_color).trim() : undefined,
+      tags: linkTags,
+      custom_color: customColor,
+      ttl_hours: ttlRes.ttl_hours,
+      is_pinned: ttlRes.is_pinned,
       download_count: 0,
       is_deleted: false,
-      expires_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+      expires_at: ttlRes.expires_at,
       created_at: new Date().toISOString(),
       is_link: true,
       link_url: effectiveUrl,
-      link_description: description || ""
+      link_description: String(description || "").slice(0, 500)
     };
 
     vaultFiles.unshift(linkRecord);
     saveFilesToDb(vaultFiles, filePinMap);
     recordUploadHistory(linkRecord, "Web Link");
-    addAuditLog("SHARE_LINK", linkRecord.uploaded_by_emp_id, title, "SUCCESS", `Pinned web link [${parsedDomain}] ${is_passwordless ? "Passwordless" : "PIN Protected"}.`);
+    addAuditLog("SHARE_LINK", session.emp_id, cleanTitle, "SUCCESS", `Pinned web link [${parsedDomain}] ${is_passwordless ? "Passwordless" : "PIN Protected"}.`);
 
+    const { storage_path: _sp, encryption_salt: _es, encryption_iv: _ei, ...publicLinkRecord } = linkRecord;
     res.json({
       success: true,
-      message: `Web link "${title}" successfully pinned to vault repository.`,
-      file: linkRecord
+      message: `Web link "${cleanTitle}" successfully pinned to vault repository.`,
+      file: { ...publicLinkRecord, link_url: linkRecord.is_passwordless ? effectiveUrl : "" }
     });
   } catch (error: any) {
     res.status(500).json({ success: false, error: (error && error.message) || "Failed to share web link." });
@@ -2001,8 +2155,8 @@ app.post("/api/notes/quick", uploadRateLimiter, (req, res) => {
       });
     }
 
-    const { title, content, department, tags, is_passwordless, pin, custom_color } = req.body;
-    const cleanTitle = String(title || "").trim();
+    const { title, content, department, tags, is_passwordless, pin, custom_color, ttl_hours, is_pinned } = req.body;
+    const cleanTitle = sanitizeFilename(String(title || "").trim());
     const cleanContent = String(content || "").trim();
 
     if (!cleanTitle || !cleanContent) {
@@ -2020,10 +2174,22 @@ app.post("/api/notes/quick", uploadRateLimiter, (req, res) => {
       });
     }
 
+    const uploaderEmp = employees.find(e => e.emp_id.toLowerCase() === session.emp_id.toLowerCase());
     const isPublic = Boolean(is_passwordless);
+    if (isPublic && uploaderEmp && uploaderEmp.passwordless_allowed === false && !session.is_admin && !session.is_master_admin) {
+      return res.status(403).json({
+        success: false,
+        error: "Your account is restricted from passwordless publishing. Please set a 6-character Protection PIN."
+      });
+    }
+
+    const ttlRes = resolveTtlAndExpiry(ttl_hours, is_pinned, session);
+    if (!ttlRes.valid) {
+      return res.status(403).json({ success: false, error: ttlRes.error });
+    }
+
     const cleanPin = String(pin || "").trim();
     if (!isPublic) {
-      const uploaderEmp = employees.find(e => e.emp_id.toLowerCase() === session.emp_id.toLowerCase());
       const pinCheck = isValidProtectionPin(cleanPin, uploaderEmp);
       if (!pinCheck.valid) {
         return res.status(400).json({ success: false, error: pinCheck.error });
@@ -2035,7 +2201,7 @@ app.post("/api/notes/quick", uploadRateLimiter, (req, res) => {
       : `${cleanTitle.replace(/\s+/g, "_")}.txt`;
 
     const normalizedTags = Array.isArray(tags)
-      ? tags.slice(0, 3).map(shortenTag).filter(Boolean)
+      ? tags.slice(0, 5).map(shortenTag).filter(Boolean)
       : [];
 
     const fullNoteBody =
@@ -2053,12 +2219,11 @@ app.post("/api/notes/quick", uploadRateLimiter, (req, res) => {
 
     const storageName = `quicknote_${Date.now()}_${crypto.randomBytes(6).toString("hex")}.enc`;
     const storage_path = path.join(STORAGE_DIR, storageName);
-    try {
-      fs.writeFileSync(storage_path, encrypted);
-    } catch (_e) {}
+    fs.writeFileSync(storage_path, encrypted);
 
     const newId = vaultFiles.length > 0 ? Math.max(...vaultFiles.map(f => f.id)) + 1 : 1;
     filePinMap.set(newId, encPin);
+    const safeColor = sanitizeCssColorValue(custom_color) || "#FFF066";
 
     const noteRecord = {
       id: newId,
@@ -2079,10 +2244,12 @@ app.post("/api/notes/quick", uploadRateLimiter, (req, res) => {
       is_directory: false,
       item_count: 0,
       tags: normalizedTags,
-      custom_color: custom_color ? String(custom_color).trim() : "#FFF066",
+      custom_color: safeColor,
+      ttl_hours: ttlRes.ttl_hours,
+      is_pinned: ttlRes.is_pinned,
       download_count: 0,
       is_deleted: false,
-      expires_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+      expires_at: ttlRes.expires_at,
       created_at: new Date().toISOString(),
       is_link: false,
       link_url: "",
@@ -2094,10 +2261,11 @@ app.post("/api/notes/quick", uploadRateLimiter, (req, res) => {
     recordUploadHistory(noteRecord, "Quick Note");
     addAuditLog("CREATE_QUICK_NOTE", session.emp_id, formattedNoteTitle, "SUCCESS", `Pinned quick study note [${normalizedTags.join(", ")}].`);
 
+    const { storage_path: _sp, encryption_salt: _es, encryption_iv: _ei, ...publicNoteRecord } = noteRecord;
     return res.json({
       success: true,
       message: "Quick study note pinned to board!",
-      file: noteRecord
+      file: publicNoteRecord
     });
   } catch (err: any) {
     return res.status(500).json({
@@ -2107,10 +2275,10 @@ app.post("/api/notes/quick", uploadRateLimiter, (req, res) => {
   }
 });
 
-// Update Note Tags & Stitch Sticky Note Color API (Low-latency categorization & color customization)
+// Update Note Tags, Color & Retention API (Persisted in SQLite)
 app.post("/api/files/update-tags", (req, res) => {
   try {
-    const { file_id, tags, custom_color } = req.body;
+    const { file_id, tags, custom_color, ttl_hours, is_pinned } = req.body;
     const file = vaultFiles.find(f => f.id === Number(file_id) && !f.is_deleted);
     if (!file) {
       return res.status(404).json({ success: false, error: "Study note not found." });
@@ -2141,8 +2309,20 @@ app.post("/api/files/update-tags", (req, res) => {
     }
 
     if (typeof custom_color === "string") {
-      file.custom_color = custom_color.trim() || undefined;
+      file.custom_color = sanitizeCssColorValue(custom_color) || undefined;
     }
+
+    if (ttl_hours !== undefined || is_pinned !== undefined) {
+      const ttlRes = resolveTtlAndExpiry(ttl_hours ?? file.ttl_hours, is_pinned ?? file.is_pinned, session);
+      if (!ttlRes.valid) {
+        return res.status(403).json({ success: false, error: ttlRes.error });
+      }
+      file.ttl_hours = ttlRes.ttl_hours;
+      file.is_pinned = ttlRes.is_pinned;
+      file.expires_at = ttlRes.expires_at;
+    }
+
+    saveFilesToDb(vaultFiles, filePinMap);
 
     const actor = session.emp_id;
     addAuditLog("UPDATE_NOTE_META", actor, file.original_name, "SUCCESS", `Updated tags [${(file.tags || []).join(", ")}] & color [${file.custom_color || "default"}].`);
@@ -2152,7 +2332,10 @@ app.post("/api/files/update-tags", (req, res) => {
       file: {
         id: file.id,
         tags: file.tags,
-        custom_color: file.custom_color
+        custom_color: file.custom_color,
+        ttl_hours: file.ttl_hours,
+        is_pinned: file.is_pinned,
+        expires_at: file.expires_at
       }
     });
   } catch (err: any) {
@@ -2389,6 +2572,7 @@ app.get("/api/preview/:file_id", decryptRateLimiter, (req, res) => {
     addAuditLog("FILE_DOWNLOADED", "USER", decodedOriginalName, "SUCCESS", `Direct browser download (${file.file_size_formatted}).`);
     res.setHeader("Content-Disposition", buildContentDisposition("attachment", decodedOriginalName));
     res.setHeader("Content-Type", file.mime_type || "application/octet-stream");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-store");
     return res.send(decryptedBuffer);
   }
@@ -2398,7 +2582,7 @@ app.get("/api/preview/:file_id", decryptRateLimiter, (req, res) => {
     ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"].includes(ext) ||
     (file.mime_type && file.mime_type.startsWith("image/"))
   ) {
-    // Check if the decrypted buffer starts with real PNG/JPEG/GIF magic bytes; if it was seeded with study note text, serve readable text or samplePngBuffer
+    // Check if the decrypted buffer starts with real PNG/JPEG/GIF magic bytes; if it was seeded with study note text, serve readable text
     const headHex = decryptedBuffer.subarray(0, Math.min(8, decryptedBuffer.length)).toString("hex").toUpperCase();
     const isRealPng = headHex.startsWith("89504E47");
     const isRealJpg = headHex.startsWith("FFD8FF");
@@ -2409,8 +2593,19 @@ app.get("/api/preview/:file_id", decryptRateLimiter, (req, res) => {
       const readableText = formatReadablePreviewText(decryptedBuffer, file);
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       res.setHeader("Content-Disposition", buildContentDisposition("inline", `${decodedOriginalName}.txt`));
+      res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Cache-Control", "no-store");
       return res.send(readableText);
+    }
+
+    if (ext === "svg") {
+      const sanitizedSvg = sanitizeSvgMarkup(decryptedBuffer.toString("utf-8"));
+      res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
+      res.setHeader("Content-Disposition", buildContentDisposition("inline", decodedOriginalName));
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
+      return res.send(sanitizedSvg);
     }
 
     const mime = isRealPng
@@ -2419,15 +2614,11 @@ app.get("/api/preview/:file_id", decryptRateLimiter, (req, res) => {
       ? "image/jpeg"
       : isRealGif
       ? "image/gif"
-      : ext === "svg"
-      ? "image/svg+xml"
       : "image/png";
     res.setHeader("Content-Type", mime);
     res.setHeader("Content-Disposition", buildContentDisposition("inline", decodedOriginalName));
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-store");
-    if (ext === "svg") {
-      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
-    }
     return res.send(decryptedBuffer);
   }
 
@@ -2526,22 +2717,18 @@ app.post("/api/delete", (req, res) => {
   // Verification 3: Uploader Account Password or Quick PIN entered
   const hasUploaderPassword = isUploaderPassword(file, suppliedSecret);
 
-  // Verification 4: Note's specific Encryption/Access PIN
-  const filePin = filePinMap.get(Number(file.id)) || "";
-  const hasFilePin = Boolean(filePin && suppliedSecret === filePin);
+  // Verification 4: Active session of the actual uploader
+  const hasUploaderSession = Boolean(session && file.uploaded_by_emp_id && session.emp_id.toLowerCase() === String(file.uploaded_by_emp_id).toLowerCase());
 
-  // Verification 5: Active session of the actual uploader
-  const hasUploaderSession = Boolean(session && session.emp_id.toLowerCase() === String(file.uploaded_by_emp_id || "").toLowerCase());
-
-  // Rule: Soft delete requires uploader PIN/password, or active uploader session, or admin session/password
-  const isAuthorized = hasAdminSession || hasAdminPassword || hasUploaderPassword || hasFilePin || (hasUploaderSession && (hasUploaderPassword || suppliedSecret === "PWDLESS_PUBLIC" || !suppliedSecret));
+  // Rule: Soft delete requires admin session/password or uploader session/account credentials (Protection PIN alone cannot delete)
+  const isAuthorized = hasAdminSession || hasAdminPassword || hasUploaderPassword || hasUploaderSession;
 
   if (!isAuthorized) {
     const actorId = session ? session.emp_id : "GUEST";
-    addAuditLog("DELETE_DENIED", actorId, file.original_name, "BLOCKED", "Deletion denied: Missing or invalid uploader password or PIN.");
+    addAuditLog("DELETE_DENIED", actorId, file.original_name, "BLOCKED", "Deletion denied: Missing or invalid uploader password/session or admin credentials.");
     return res.status(401).json({
       success: false,
-      error: "Deletion failed: Incorrect password or PIN. Please enter the uploader's password/PIN to delete this note."
+      error: "Deletion failed: Please sign in as the uploader/admin or enter the uploader's account password to delete this note."
     });
   }
 
@@ -2566,7 +2753,7 @@ app.get("/api/admin/files", requireAdmin, (_req, res) => {
       const deletedTime = new Date(f.deleted_at).getTime();
       const isRetentionExpired = (now - deletedTime) >= (48 * 3600 * 1000);
       if (isRetentionExpired) {
-        if (fs.existsSync(f.storage_path)) {
+        if (f.storage_path && fs.existsSync(f.storage_path)) {
           try { fs.unlinkSync(f.storage_path); } catch (_e) {}
         }
         return false;
@@ -2578,7 +2765,13 @@ app.get("/api/admin/files", requireAdmin, (_req, res) => {
 
   res.json({
     success: true,
-    files: vaultFiles.filter(f => !f.is_directory && String(f.file_extension || "").toUpperCase() !== "DIR")
+    files: vaultFiles
+      .filter(f => !f.is_directory && String(f.file_extension || "").toUpperCase() !== "DIR")
+      .map(({ storage_path, encryption_salt, encryption_iv, ...f }) => ({
+        ...f,
+        original_name: decodeFilename(f.original_name),
+        link_url: (f.is_link && !f.is_passwordless) ? "" : f.link_url
+      }))
   });
 });
 
@@ -2605,38 +2798,6 @@ app.get("/api/themes/template", (_req, res) => {
   res.setHeader("Content-Disposition", 'attachment; filename="theme-template.json"');
   res.send(JSON.stringify(STARTER_THEME_TEMPLATE, null, 2));
 });
-
-// Lightweight SVG Sanitizer to mitigate Stored XSS in custom seasonal themes
-function sanitizeSvgMarkup(svg: string): string {
-  if (typeof svg !== "string") return "";
-  let clean = svg;
-  clean = clean.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
-  clean = clean.replace(/<\/?(iframe|object|embed|foreignobject)\b[^>]*>/gi, "");
-  clean = clean.replace(/\s+on[a-z]+\s*=\s*(?:'[^']*'|"[^"]*"|[^\s>]+)/gi, "");
-  clean = clean.replace(/\bhref\s*=\s*['"]\s*(?:javascript|data):[^'"]*['"]/gi, "");
-  clean = clean.replace(/\bxlink:href\s*=\s*['"]\s*(?:javascript|data):[^'"]*['"]/gi, "");
-  return clean;
-}
-
-function sanitizeThemeSvgs(obj: any): any {
-  if (!obj || typeof obj !== "object") return obj;
-  if (Array.isArray(obj)) return obj.map(sanitizeThemeSvgs);
-  const result: Record<string, any> = {};
-  for (const [key, val] of Object.entries(obj)) {
-    if (typeof val === "string") {
-      if (key.toLowerCase().endsWith("svg") || val.trim().startsWith("<svg")) {
-        result[key] = sanitizeSvgMarkup(val);
-      } else {
-        result[key] = val;
-      }
-    } else if (typeof val === "object" && val !== null) {
-      result[key] = sanitizeThemeSvgs(val);
-    } else {
-      result[key] = val;
-    }
-  }
-  return result;
-}
 
 // Admin API: Add / Upload New Custom Theme JSON
 app.post("/api/admin/themes", requireAdmin, (req, res) => {
@@ -2666,7 +2827,12 @@ app.post("/api/admin/themes", requireAdmin, (req, res) => {
       isBuiltIn: false,
     };
 
-    const updatedThemes = addOrUpdateThemeInDb(cleanTheme);
+    let updatedThemes;
+    try {
+      updatedThemes = addOrUpdateThemeInDb(cleanTheme);
+    } catch (dupErr: any) {
+      return res.status(400).json({ success: false, error: dupErr?.message || "Invalid theme identifier." });
+    }
     const activeThemeId = getActiveThemeIdFromDb();
 
     addAuditLog(
@@ -2790,10 +2956,12 @@ app.get("/api/db/upload-history", requireAdmin, (_req, res) => {
   });
 });
 
-app.get("/api/db/export", requireAdmin, (req, res) => {
+app.get("/api/db/export", requireMasterAdmin, (req, res) => {
+  const actor = (req as any).user as ActiveSession;
   const type = String(req.query.type || "users").toLowerCase();
   saveUsersToDb(employees);
   saveFilesToDb(vaultFiles, filePinMap);
+  addAuditLog("DB_EXPORT", actor?.emp_id || "MASTER_ADMIN", type, "SUCCESS", `Exported vault snapshot (${type}).`);
   if (type === "sqlite" && fs.existsSync(SQLITE_DB_PATH)) {
     res.setHeader("Content-Type", "application/x-sqlite3");
     res.setHeader("Content-Disposition", 'attachment; filename="vault.sqlite"');
@@ -2804,16 +2972,23 @@ app.get("/api/db/export", requireAdmin, (req, res) => {
     res.setHeader("Content-Disposition", 'attachment; filename="vault_shared_db.json"');
     return res.send(fs.readFileSync(FULL_DB_JSON_PATH));
   }
-  if (fs.existsSync(SHARED_USERS_JSON_PATH)) {
-    res.setHeader("Content-Type", "application/json; charset=utf-8");
-    res.setHeader("Content-Disposition", 'attachment; filename="users_db.json"');
-    return res.send(fs.readFileSync(SHARED_USERS_JSON_PATH));
-  }
-  return res.status(404).json({ success: false, error: "Database export snapshot not found." });
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Disposition", 'attachment; filename="users_db.json"');
+  return res.send(JSON.stringify({ users: sanitizeEmployees(employees) }, null, 2));
 });
 
-// Cross-App Shared Users Database Authentication Endpoint (Allows any external app to verify credentials against this Users DB)
+// Cross-App Shared Users Database Authentication Endpoint (Protected by Master Admin or Internal Service Key)
 app.post("/api/db/auth-verify", authRateLimiter, (req, res) => {
+  const serviceKey = process.env.INTERNAL_SERVICE_KEY?.trim() || "";
+  const suppliedKey = String(req.headers["x-internal-service-key"] || "").trim();
+  const keyBuf = Buffer.from(suppliedKey);
+  const expBuf = Buffer.from(serviceKey);
+  const hasServiceKey = Boolean(serviceKey && keyBuf.length === expBuf.length && crypto.timingSafeEqual(keyBuf, expBuf));
+  const session = getSessionFromRequest(req);
+  if (!hasServiceKey && !(session && session.is_master_admin)) {
+    return res.status(401).json({ success: false, error: "Unauthorized internal service verification request." });
+  }
+
   const { emp_id, password } = req.body || {};
   const rawId = String(emp_id || "").trim();
   const cleanId = rawId.toLowerCase();
@@ -2826,12 +3001,12 @@ app.post("/api/db/auth-verify", authRateLimiter, (req, res) => {
     e.full_name.toLowerCase() === cleanId ||
     e.email.toLowerCase() === cleanId
   );
-  if (!matched) {
-    return res.status(404).json({ success: false, error: "User not found in shared Users DB." });
-  }
-  const passOk = verifySecret(rawPass, matched.password_hash, matched.password_salt) ||
-    verifySecret(rawPass, matched.quick_pin_hash, matched.quick_pin_salt);
-  if (!passOk) {
+  const passOk =
+    matched &&
+    matched.is_active !== false &&
+    (verifySecret(rawPass, matched.password_hash, matched.password_salt) ||
+      verifySecret(rawPass, matched.quick_pin_hash, matched.quick_pin_salt));
+  if (!matched || !passOk) {
     return res.status(401).json({ success: false, error: "Invalid credentials." });
   }
   return res.json({
@@ -2846,6 +3021,7 @@ app.get("/api/departments", (_req, res) => {
 });
 
 app.post("/api/departments/add", requireAdmin, (req, res) => {
+  const actor = (req as any).user?.emp_id || "ADMIN";
   const { name, shortcut, description } = req.body;
   const cleanName = String(name || "").trim();
   const cleanShortcut = String(shortcut || "").trim().toLowerCase();
@@ -2864,11 +3040,13 @@ app.post("/api/departments/add", requireAdmin, (req, res) => {
     description: String(description || `${cleanName} Faculty Department`).trim()
   };
   departments.push(newDept);
-  addAuditLog("DEPT_ADD", "ADMIN", cleanName, "SUCCESS", `Added department "${cleanName}" with shortcut "${cleanShortcut}".`);
+  saveDepartmentsToDb(departments);
+  addAuditLog("DEPT_ADD", actor, cleanName, "SUCCESS", `Added department "${cleanName}" with shortcut "${cleanShortcut}".`);
   res.json({ success: true, department: newDept, departments });
 });
 
 app.post("/api/departments/update", requireAdmin, (req, res) => {
+  const actor = (req as any).user?.emp_id || "ADMIN";
   const { id, name, shortcut, description } = req.body;
   const dept = departments.find(d => d.id === Number(id));
   if (!dept) {
@@ -2879,22 +3057,28 @@ app.post("/api/departments/update", requireAdmin, (req, res) => {
   const cleanShortcut = String(shortcut || dept.shortcut).trim().toLowerCase();
 
   dept.name = cleanName;
+  dept.shortName = shortenTag(cleanName);
   dept.shortcut = cleanShortcut;
   if (description !== undefined) dept.description = String(description).trim();
 
+  let updatedEmployees = false;
   if (oldName !== cleanName) {
     employees.forEach(emp => {
       if (emp.department.toLowerCase() === oldName.toLowerCase()) {
         emp.department = cleanName;
+        updatedEmployees = true;
       }
     });
   }
 
-  addAuditLog("SHORTCUT_UPDATE", "ADMIN", cleanName, "SUCCESS", `Updated department "${cleanName}" shortcut to "${cleanShortcut}".`);
+  saveDepartmentsToDb(departments);
+  if (updatedEmployees) saveUsersToDb(employees);
+  addAuditLog("SHORTCUT_UPDATE", actor, cleanName, "SUCCESS", `Updated department "${cleanName}" shortcut to "${cleanShortcut}".`);
   res.json({ success: true, department: dept, departments });
 });
 
 app.post("/api/departments/delete", requireAdmin, (req, res) => {
+  const actor = (req as any).user?.emp_id || "ADMIN";
   const { id } = req.body;
   const idx = departments.findIndex(d => d.id === Number(id));
   if (idx === -1) {
@@ -2905,31 +3089,41 @@ app.post("/api/departments/delete", requireAdmin, (req, res) => {
     return res.status(400).json({ success: false, error: "Default 'Others' department cannot be removed." });
   }
   departments.splice(idx, 1);
+  let updatedEmployees = false;
   employees.forEach(emp => {
     if (emp.department.toLowerCase() === removed.name.toLowerCase()) {
       emp.department = "Others";
+      updatedEmployees = true;
     }
   });
-  addAuditLog("DEPT_DELETE", "ADMIN", removed.name, "SUCCESS", `Removed department "${removed.name}" and reassigned teachers to Others.`);
+  saveDepartmentsToDb(departments);
+  if (updatedEmployees) saveUsersToDb(employees);
+  addAuditLog("DEPT_DELETE", actor, removed.name, "SUCCESS", `Removed department "${removed.name}" and reassigned teachers to Others.`);
   res.json({ success: true, departments });
 });
 
 // Employee Department Allocation / Mapping API
 app.post("/api/employees/department", requireAdmin, (req, res) => {
+  const actor = (req as any).user as ActiveSession;
   const { id, department } = req.body;
   const emp = employees.find(e => e.id === Number(id));
   if (!emp) {
     return res.status(404).json({ success: false, error: "Faculty member not found." });
   }
+  if ((emp.is_master_admin || emp.user_type === "master_admin") && !actor?.is_master_admin) {
+    return res.status(403).json({ success: false, error: "Only Master Administrator can reallocate a Master Administrator." });
+  }
   const oldDept = emp.department;
   emp.department = String(department || "Others").trim();
-  addAuditLog("DEPT_REALLOCATE", "ADMIN", emp.full_name, "SUCCESS", `Reallocated ${emp.full_name} (${emp.emp_id}) from ${oldDept} to ${emp.department}.`);
+  addAuditLog("DEPT_REALLOCATE", actor?.emp_id || "ADMIN", emp.full_name, "SUCCESS", `Reallocated ${emp.full_name} (${emp.emp_id}) from ${oldDept} to ${emp.department}.`);
   saveUsersToDb(employees);
   res.json({ success: true, employee: sanitizeEmployee(emp), employees: sanitizeEmployees(employees) });
 });
 
 // Employee User Details Editor Update API (Updates profile details, role/type, access permissions, status, password & quick PIN)
 app.post("/api/employees/update", requireAdmin, (req, res) => {
+  const actor = (req as any).user as ActiveSession;
+  const isCallerMaster = Boolean(actor?.is_master_admin);
   const {
     id,
     emp_id,
@@ -2951,6 +3145,76 @@ app.post("/api/employees/update", requireAdmin, (req, res) => {
     return res.status(404).json({ success: false, error: "Employee not found." });
   }
 
+  const oldEmpId = emp.emp_id;
+  const isSelf = actor && actor.emp_id.toLowerCase() === emp.emp_id.toLowerCase();
+  const targetIsMaster = Boolean(emp.is_master_admin || emp.user_type === "master_admin");
+  const targetIsAdmin = Boolean(targetIsMaster || emp.is_admin || emp.user_type === "admin");
+
+  if (!isCallerMaster && targetIsAdmin && !isSelf) {
+    return res.status(403).json({
+      success: false,
+      error: "Access Denied: Only Master Administrator can modify Administrator or Master Administrator accounts."
+    });
+  }
+
+  if (user_type !== undefined) {
+    const cleanRole = String(user_type).trim().toLowerCase();
+    if (!["regular", "superuser", "admin", "master_admin"].includes(cleanRole)) {
+      return res.status(400).json({ success: false, error: `Invalid user role: "${cleanRole}".` });
+    }
+    if ((cleanRole === "admin" || cleanRole === "master_admin") && !isCallerMaster && emp.user_type !== cleanRole) {
+      return res.status(403).json({
+        success: false,
+        error: "Access Denied: Only Master Administrator can assign Administrator or Master Administrator roles."
+      });
+    }
+    if (isSelf && cleanRole !== emp.user_type) {
+      return res.status(400).json({
+        success: false,
+        error: "Safety Policy: You cannot change or demote your own active account role."
+      });
+    }
+    if (targetIsMaster && cleanRole !== "master_admin" && countOtherActiveMasterAdmins(emp.id) === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "Safety Policy: Cannot demote the last active Master Administrator."
+      });
+    }
+  }
+
+  if (is_active === false || is_activated === false) {
+    if (isSelf) {
+      return res.status(400).json({
+        success: false,
+        error: "Safety Policy: You cannot deactivate or disable your own active account."
+      });
+    }
+    if (targetIsMaster && countOtherActiveMasterAdmins(emp.id) === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "Safety Policy: Cannot disable or unactivate the last active Master Administrator."
+      });
+    }
+  }
+
+  // Validate password and PIN policies BEFORE mutating employee state
+  const pwd = new_password !== undefined ? String(new_password).trim() : "";
+  if (pwd) {
+    const policy = validateGooglePasswordPolicy(pwd, emp_id ? String(emp_id).trim() : emp.emp_id);
+    if (!policy.valid) {
+      return res.status(400).json({ success: false, error: policy.error });
+    }
+  }
+
+  const pinVal = quick_pin !== undefined ? String(quick_pin).trim() : "";
+  if (pinVal) {
+    const pinCheck = validateQuickPin(pinVal);
+    if (!pinCheck.valid) {
+      return res.status(400).json({ success: false, error: pinCheck.error });
+    }
+  }
+
+  let empIdChanged = false;
   if (emp_id !== undefined && String(emp_id).trim()) {
     const cleanNewEmpId = String(emp_id).trim();
     if (cleanNewEmpId.toLowerCase() !== emp.emp_id.toLowerCase()) {
@@ -2959,6 +3223,7 @@ app.post("/api/employees/update", requireAdmin, (req, res) => {
         return res.status(400).json({ success: false, error: `Employee ID "${cleanNewEmpId}" is already assigned to another staff member.` });
       }
       emp.emp_id = cleanNewEmpId;
+      empIdChanged = true;
     }
   }
   if (full_name !== undefined && String(full_name).trim()) {
@@ -2974,8 +3239,10 @@ app.post("/api/employees/update", requireAdmin, (req, res) => {
     emp.designation = String(designation).trim();
   }
 
+  let roleChanged = false;
   if (user_type !== undefined) {
     const cleanRole = String(user_type).trim().toLowerCase();
+    roleChanged = cleanRole !== emp.user_type;
     if (cleanRole === "master_admin") {
       emp.user_type = "master_admin";
       emp.is_admin = true;
@@ -3017,8 +3284,7 @@ app.post("/api/employees/update", requireAdmin, (req, res) => {
   }
 
   let passwordUpdated = false;
-  if (new_password !== undefined && String(new_password).trim().length >= 4) {
-    const pwd = String(new_password).trim();
+  if (pwd) {
     const { hashHex, saltHex } = hashSecret(pwd);
     emp.password_hash = hashHex;
     emp.password_salt = saltHex;
@@ -3033,14 +3299,7 @@ app.post("/api/employees/update", requireAdmin, (req, res) => {
   }
 
   if (quick_pin !== undefined) {
-    const pinVal = String(quick_pin).trim();
     if (pinVal) {
-      if (!/^(?=.*[a-zA-Z])(?=.*[0-9])[a-zA-Z0-9]{6}$/.test(pinVal)) {
-        return res.status(400).json({
-          success: false,
-          error: "Quick Login PIN must be exactly 6 alphanumeric characters (at least 1 letter and 1 number, no special characters)."
-        });
-      }
       const { hashHex: pHash, saltHex: pSalt } = hashSecret(pinVal);
       emp.quick_pin_hash = pHash;
       emp.quick_pin_salt = pSalt;
@@ -3050,9 +3309,14 @@ app.post("/api/employees/update", requireAdmin, (req, res) => {
 
   saveUsersToDb(employees);
 
+  if (roleChanged || empIdChanged || passwordUpdated || emp.is_active === false || emp.is_activated === false) {
+    invalidateUserSessions(oldEmpId);
+    if (empIdChanged) invalidateUserSessions(emp.emp_id);
+  }
+
   addAuditLog(
     "USER_DETAILS_UPDATE",
-    (req as any).user?.emp_id || "ADMIN",
+    actor?.emp_id || "ADMIN",
     emp.full_name,
     "SUCCESS",
     `Updated user details & permissions for ${emp.emp_id} (${emp.full_name} • Role: ${emp.user_type.toUpperCase()})${passwordUpdated ? " and updated password" : ""}.`
@@ -3066,12 +3330,13 @@ app.post("/api/employees/update", requireAdmin, (req, res) => {
   });
 });
 
-// Employee Directory API (Credentials and tokens strictly redacted)
-app.get("/api/employees", (_req, res) => {
+// Employee Directory API (Authenticated Administrators Only — Credentials redacted)
+app.get("/api/employees", requireAdmin, (_req, res) => {
   res.json({ success: true, employees: sanitizeEmployees(employees) });
 });
 
 app.post("/api/employees/add", requireAdmin, (req, res) => {
+  const actor = (req as any).user as ActiveSession;
   const { emp_id, full_name, department, email, designation, user_type, password } = req.body;
   if (!emp_id || !full_name) {
     return res.status(400).json({ success: false, error: "Employee ID and Full Name are required." });
@@ -3081,14 +3346,24 @@ app.post("/api/employees/add", requireAdmin, (req, res) => {
     return res.status(400).json({ success: false, error: `Employee ID "${cleanEmpId}" is already registered.` });
   }
 
-  const isAdminRole = user_type === "admin";
-  if (isAdminRole && !(req as any).user?.is_master_admin) {
-    return res.status(403).json({ success: false, error: "Access Denied: Only Master Administrator can create accounts with Campus Administrator role." });
+  const cleanRole = String(user_type || "regular").toLowerCase();
+  const isMasterRole = cleanRole === "master_admin";
+  const isAdminRole = cleanRole === "admin" || isMasterRole;
+  if (isAdminRole && !actor?.is_master_admin) {
+    return res.status(403).json({ success: false, error: "Access Denied: Only Master Administrator can create accounts with Administrator privileges." });
   }
-  const isSuper = user_type === "superuser" || isAdminRole;
+
+  const customPass = password !== undefined ? String(password).trim() : "";
+  if (customPass) {
+    const policy = validateGooglePasswordPolicy(customPass, cleanEmpId);
+    if (!policy.valid) {
+      return res.status(400).json({ success: false, error: policy.error });
+    }
+  }
+
+  const isSuper = cleanRole === "superuser" || isAdminRole;
   const nextId = employees.length > 0 ? Math.max(...employees.map(e => e.id)) + 1 : 1;
-  const customPass = password && String(password).trim().length >= 4 ? String(password).trim() : "";
-  const defaultInitialPassword = customPass || `${cleanEmpId}@2027`;
+  const defaultInitialPassword = customPass || `Campus#${crypto.randomBytes(4).toString("hex")}9`;
   const { hashHex, saltHex } = hashSecret(defaultInitialPassword);
   const newEmp = {
     id: nextId,
@@ -3096,10 +3371,10 @@ app.post("/api/employees/add", requireAdmin, (req, res) => {
     full_name: String(full_name).trim(),
     department: department || "Science",
     email: email || `${cleanEmpId.toLowerCase()}@campus.edu`,
-    designation: designation || (isAdminRole ? "Campus Administrator" : "Subject Teacher"),
-    user_type: isAdminRole ? "admin" as const : isSuper ? "superuser" as const : "regular" as const,
+    designation: designation || (isMasterRole ? "Master Administrator" : isAdminRole ? "Campus Administrator" : "Subject Teacher"),
+    user_type: isMasterRole ? "master_admin" as const : isAdminRole ? "admin" as const : isSuper ? "superuser" as const : "regular" as const,
     is_admin: isAdminRole,
-    is_master_admin: false,
+    is_master_admin: isMasterRole,
     passwordless_allowed: isSuper,
     printer_access_allowed: isSuper,
     password_hash: hashHex,
@@ -3119,21 +3394,22 @@ app.post("/api/employees/add", requireAdmin, (req, res) => {
   saveUsersToDb(employees);
   addAuditLog(
     "ONBOARD_EMPLOYEE",
-    "ADMIN",
+    actor?.emp_id || "ADMIN",
     newEmp.full_name,
     "SUCCESS",
-    `Added faculty ${cleanEmpId} (${newEmp.department}) to shared Users DB with password ${defaultInitialPassword}.`
+    `Added faculty ${cleanEmpId} (${newEmp.department} • Role: ${newEmp.user_type.toUpperCase()}) to shared Users DB.`
   );
-  const { password_hash, password_salt, quick_pin_hash, quick_pin_salt, ...safeEmp } = newEmp;
   res.json({
     success: true,
-    employee: safeEmp,
+    employee: sanitizeEmployee(newEmp),
     default_password: defaultInitialPassword
   });
 });
 
 // Bulk Employee Upload API
 app.post("/api/employees/bulk", requireAdmin, (req, res) => {
+  const actor = (req as any).user as ActiveSession;
+  const isCallerMasterAdmin = Boolean(actor?.is_master_admin);
   const { employees: bulkList } = req.body;
   if (!Array.isArray(bulkList) || bulkList.length === 0) {
     return res.status(400).json({ success: false, error: "No valid employee records provided for bulk upload." });
@@ -3151,7 +3427,7 @@ app.post("/api/employees/bulk", requireAdmin, (req, res) => {
     const designation = String(item.designation || item.Designation || "Subject Teacher").trim();
     const email = String(item.email || item.Email || `${emp_id.toLowerCase()}@campus.edu`).trim();
     const rawRole = String(item.user_type || item.Role || item.role || "regular").trim().toLowerCase();
-    const isAdminRole = rawRole === "admin";
+    const isAdminRole = rawRole === "admin" || rawRole === "master_admin";
     const isSuper = rawRole === "superuser" || isAdminRole || rawRole === "super";
 
     const passwordless = item.passwordless_allowed !== undefined
@@ -3161,29 +3437,29 @@ app.post("/api/employees/bulk", requireAdmin, (req, res) => {
       ? Boolean(item.printer_access_allowed)
       : isSuper;
 
-    const isCallerMasterAdmin = (req as any).user?.is_master_admin;
     const existingIdx = employees.findIndex(e => e.emp_id.toLowerCase() === emp_id.toLowerCase());
     if (existingIdx !== -1) {
-      if (employees[existingIdx].is_master_admin && !isCallerMasterAdmin) {
+      const existing = employees[existingIdx];
+      if ((existing.is_master_admin || existing.is_admin || existing.user_type === "admin" || existing.user_type === "master_admin") && !isCallerMasterAdmin) {
         continue;
       }
-      const canGrantAdmin = isCallerMasterAdmin;
-      const targetAdmin = employees[existingIdx].is_master_admin || (isAdminRole && canGrantAdmin);
+      const targetMaster = Boolean(existing.is_master_admin || (rawRole === "master_admin" && isCallerMasterAdmin));
+      const targetAdmin = targetMaster || (isAdminRole && isCallerMasterAdmin);
       employees[existingIdx] = {
-        ...employees[existingIdx],
+        ...existing,
         full_name,
         department,
         designation,
         email,
-        user_type: employees[existingIdx].is_master_admin ? "master_admin" : targetAdmin ? "admin" : isSuper ? "superuser" : "regular",
+        user_type: targetMaster ? "master_admin" : targetAdmin ? "admin" : isSuper ? "superuser" : "regular",
+        is_master_admin: targetMaster,
         is_admin: targetAdmin,
         passwordless_allowed: passwordless,
         printer_access_allowed: printer
       };
     } else {
-      const canGrantAdmin = isCallerMasterAdmin;
-      const effectiveAdmin = isAdminRole && canGrantAdmin;
-      const defPass = `${emp_id}@2027`;
+      const effectiveAdmin = isAdminRole && isCallerMasterAdmin;
+      const defPass = `Campus#${crypto.randomBytes(4).toString("hex")}9`;
       const { hashHex, saltHex } = hashSecret(defPass);
       employees.push({
         id: nextId++,
@@ -3215,25 +3491,29 @@ app.post("/api/employees/bulk", requireAdmin, (req, res) => {
   }
 
   saveUsersToDb(employees);
-  addAuditLog("BULK_ONBOARD", "ADMIN", `${addedCount} Users`, "SUCCESS", `Bulk imported ${addedCount} personnel records into shared Users DB.`);
+  addAuditLog("BULK_ONBOARD", actor?.emp_id || "ADMIN", `${addedCount} Users`, "SUCCESS", `Bulk imported ${addedCount} personnel records into shared Users DB.`);
   res.json({ success: true, addedCount });
 });
 
 // Employee Password Reset API (Direct Admin Reset)
 app.post("/api/employees/reset-password", requireAdmin, (req, res) => {
+  const actor = (req as any).user as ActiveSession;
   const { id, new_password } = req.body;
   const emp = employees.find(e => e.id === Number(id));
   if (!emp) {
     return res.status(404).json({ success: false, error: "Employee not found." });
   }
 
-  // Prevent vertical privilege escalation: Campus Admins cannot reset Master Admin credentials
-  if ((emp.is_master_admin || emp.user_type === "master_admin") && !(req as any).user?.is_master_admin) {
-    return res.status(403).json({ success: false, error: "Access Denied: Only Master Administrator can reset Master Admin credentials." });
+  const targetIsMaster = Boolean(emp.is_master_admin || emp.user_type === "master_admin");
+  const targetIsAdmin = Boolean(targetIsMaster || emp.is_admin || emp.user_type === "admin");
+  const isSelf = actor && actor.emp_id.toLowerCase() === emp.emp_id.toLowerCase();
+  if ((targetIsMaster || (targetIsAdmin && !isSelf)) && !actor?.is_master_admin) {
+    return res.status(403).json({ success: false, error: "Access Denied: Only Master Administrator can reset Administrator credentials." });
   }
   const pwd = String(new_password || "").trim();
-  if (pwd.length < 4) {
-    return res.status(400).json({ success: false, error: "Password must be at least 4 characters." });
+  const policyCheck = validateGooglePasswordPolicy(pwd, emp.emp_id);
+  if (!policyCheck.valid) {
+    return res.status(400).json({ success: false, error: policyCheck.error });
   }
   const { hashHex, saltHex } = hashSecret(pwd);
   emp.password_hash = hashHex;
@@ -3246,18 +3526,18 @@ app.post("/api/employees/reset-password", requireAdmin, (req, res) => {
   emp.is_activated = true;
   emp.must_change_password = false;
   saveUsersToDb(employees);
-  addAuditLog("PASSWORD_RESET", "ADMIN", emp.full_name, "SUCCESS", `Reset account password for ${emp.emp_id} (${emp.full_name}).`);
-  const { password_hash, password_salt, quick_pin_hash, quick_pin_salt, ...safeEmp } = emp;
+  invalidateUserSessions(emp.emp_id);
+  addAuditLog("PASSWORD_RESET", actor?.emp_id || "ADMIN", emp.full_name, "SUCCESS", `Reset account password for ${emp.emp_id} (${emp.full_name}).`);
   res.json({
     success: true,
-    employee: safeEmp,
+    employee: sanitizeEmployee(emp),
     message: `Password reset successfully for ${emp.full_name} (${emp.emp_id}).`
   });
 });
 
 // ================= SECURE EMPLOYEE PASSWORD RESET REQUEST & MASTER ADMIN TOKEN FLOW =================
 
-// 1. Standard Employee submits a 'Request Password Reset' (Rate Limited)
+// 1. Standard Employee submits a 'Request Password Reset' (Rate Limited, Anti-Enumeration)
 app.post("/api/auth/request-password-reset", resetRateLimiter, (req, res) => {
   const { emp_id, reason } = req.body || {};
   const cleanId = String(emp_id || "").trim().toLowerCase();
@@ -3272,17 +3552,10 @@ app.post("/api/auth/request-password-reset", resetRateLimiter, (req, res) => {
     return eIdLower === cleanId || numericSuffix === cleanId || e.email.toLowerCase() === cleanId;
   });
 
-  if (!emp) {
-    return res.status(404).json({
-      success: false,
-      error: `Employee ID "${emp_id}" was not found in the campus directory.`
-    });
-  }
-
-  if (emp.is_master_admin || emp.user_type === "master_admin") {
-    return res.status(403).json({
-      success: false,
-      error: "Master Admin accounts cannot use standard employee password reset requests."
+  if (!emp || emp.is_master_admin || emp.user_type === "master_admin" || emp.is_active === false) {
+    return res.json({
+      success: true,
+      message: "If an eligible faculty account matches that identifier, your password reset request has been logged for Master Admin review."
     });
   }
 
@@ -3321,72 +3594,58 @@ app.post("/api/auth/request-password-reset", resetRateLimiter, (req, res) => {
     emp.reset_request_status = "pending";
   }
 
+  saveResetRequestsToDb(passwordResetRequests);
+  saveUsersToDb(employees);
+
   addAuditLog(
     "PASSWORD_RESET_REQUEST",
     emp.emp_id,
     emp.full_name,
     "SUCCESS",
-    `Standard employee ${emp.full_name} (${emp.emp_id}) requested a password reset token from Master Admin.`
+    `Faculty member ${emp.full_name} (${emp.emp_id}) requested a password reset token from Master Admin.`
   );
 
   return res.json({
     success: true,
-    message: `Password reset request submitted for ${emp.full_name} (${emp.emp_id}). A Master Admin can now trigger your temporary reset token.`,
-    request: existingReq
+    message: "If an eligible faculty account matches that identifier, your password reset request has been logged for Master Admin review."
   });
 });
 
-// 2. Check status of an employee's password reset request / active token
-app.get("/api/auth/password-reset-status/:emp_id", (req, res) => {
+// 2. Check status of an employee's password reset request / active token (No PII or token leakage)
+app.get("/api/auth/password-reset-status/:emp_id", resetRateLimiter, (req, res) => {
   const cleanId = String(req.params.emp_id || "").trim().toLowerCase();
   const emp = employees.find(e => e.emp_id.toLowerCase() === cleanId || e.emp_id.toLowerCase().replace(/^emp-/, "") === cleanId);
 
-  if (!emp) {
-    return res.status(404).json({ success: false, error: "Employee not found." });
+  if (!emp || emp.is_master_admin || emp.user_type === "master_admin") {
+    return res.json({
+      success: true,
+      reset_request_status: "none",
+      has_active_token: false,
+      token_expires_at: null
+    });
   }
 
-  const latestReq = passwordResetRequests.find(r => r.emp_id.toLowerCase() === emp.emp_id.toLowerCase());
   const isExpired = emp.reset_token_expires_at ? new Date(emp.reset_token_expires_at).getTime() < Date.now() : false;
-
-  // Security Hardening: Never leak secret reset_token to unauthenticated status polling endpoint
-  const safeRequest = latestReq
-    ? {
-        id: latestReq.id,
-        emp_id: latestReq.emp_id,
-        full_name: latestReq.full_name,
-        department: latestReq.department,
-        email: latestReq.email,
-        reason: latestReq.reason,
-        status: latestReq.status,
-        token_expires_at: latestReq.token_expires_at,
-        issued_by: latestReq.issued_by,
-        requested_at: latestReq.requested_at,
-        completed_at: latestReq.completed_at
-      }
-    : null;
 
   return res.json({
     success: true,
-    emp_id: emp.emp_id,
-    full_name: emp.full_name,
-    department: emp.department,
     reset_request_status: isExpired ? "none" : (emp.reset_request_status || "none"),
     has_active_token: Boolean(emp.active_reset_token && !isExpired),
-    token_expires_at: emp.reset_token_expires_at || null,
-    request: safeRequest
+    token_expires_at: !isExpired ? (emp.reset_token_expires_at || null) : null
   });
 });
 
-// 3. List all Password Reset Requests (For Master Admin Console)
-app.get("/api/admin/password-reset-requests", requireAdmin, (_req, res) => {
+// 3. List all Password Reset Requests (Strictly Master Admin Console Only)
+app.get("/api/admin/password-reset-requests", requireMasterAdmin, (_req, res) => {
   return res.json({
     success: true,
     requests: passwordResetRequests
   });
 });
 
-// 4. Admin / Master Admin approves & triggers a cryptographic temporary password reset token for a standard employee
+// 4. Master Admin approves & triggers a cryptographic temporary password reset token for a standard employee
 app.post("/api/admin/trigger-reset-token", requireMasterAdmin, (req, res) => {
+  const actor = (req as any).user as ActiveSession;
   const { emp_id, request_id, issued_by } = req.body || {};
 
   let emp = null;
@@ -3408,7 +3667,7 @@ app.post("/api/admin/trigger-reset-token", requireMasterAdmin, (req, res) => {
   if (emp.is_master_admin || emp.user_type === "master_admin") {
     return res.status(400).json({
       success: false,
-      error: "Temporary reset tokens are for standard employee accounts only."
+      error: "Temporary reset tokens are for non-master faculty accounts only."
     });
   }
 
@@ -3416,7 +3675,7 @@ app.post("/api/admin/trigger-reset-token", requireMasterAdmin, (req, res) => {
   const tokenPart = crypto.randomBytes(3).toString("hex").toUpperCase();
   const resetToken = `RST-${tokenPart}`;
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-  const issuerName = String(issued_by || "Akish (Master Admin)").trim();
+  const issuerName = String(issued_by || actor?.full_name || "Master Admin").trim();
 
   emp.reset_request_status = "token_issued";
   emp.active_reset_token = resetToken;
@@ -3452,9 +3711,12 @@ app.post("/api/admin/trigger-reset-token", requireMasterAdmin, (req, res) => {
     passwordResetRequests.unshift(targetReq);
   }
 
+  saveResetRequestsToDb(passwordResetRequests);
+  saveUsersToDb(employees);
+
   addAuditLog(
     "MASTER_ADMIN_RESET_TOKEN",
-    "EMP-1001",
+    actor?.emp_id || "MASTER_ADMIN",
     `${emp.full_name} (${emp.emp_id})`,
     "SUCCESS",
     `Master Admin triggered temporary password reset token (valid 15m) for ${emp.emp_id}.`
@@ -3473,6 +3735,7 @@ app.post("/api/admin/trigger-reset-token", requireMasterAdmin, (req, res) => {
 
 // 5. Master Admin revokes or rejects a password reset request/token
 app.post("/api/admin/reject-reset-request", requireMasterAdmin, (req, res) => {
+  const actor = (req as any).user as ActiveSession;
   const { request_id, emp_id } = req.body || {};
   const targetReq = passwordResetRequests.find(
     r => (request_id && r.id === Number(request_id)) || (emp_id && r.emp_id.toLowerCase() === String(emp_id).toLowerCase() && r.status !== "completed")
@@ -3492,9 +3755,12 @@ app.post("/api/admin/reject-reset-request", requireMasterAdmin, (req, res) => {
     emp.reset_token_expires_at = "";
   }
 
+  saveResetRequestsToDb(passwordResetRequests);
+  saveUsersToDb(employees);
+
   addAuditLog(
     "RESET_TOKEN_REVOKED",
-    "EMP-1001",
+    actor?.emp_id || "MASTER_ADMIN",
     targetEmpId || "USER",
     "SUCCESS",
     `Master Admin revoked/dismissed password reset request for ${targetEmpId}.`
@@ -3528,10 +3794,10 @@ app.post("/api/auth/complete-password-reset", resetRateLimiter, (req, res) => {
     return eIdLower === cleanId || numericSuffix === cleanId;
   });
 
-  if (!emp) {
-    return res.status(404).json({
+  if (!emp || emp.is_active === false) {
+    return res.status(401).json({
       success: false,
-      error: `Employee ID "${emp_id}" not found.`
+      error: "Invalid Employee ID or Temporary Reset Token."
     });
   }
 
@@ -3545,10 +3811,11 @@ app.post("/api/auth/complete-password-reset", resetRateLimiter, (req, res) => {
   }
 
   if (cleanQuickPin) {
-    if (!/^(?=.*[a-zA-Z])(?=.*[0-9])[a-zA-Z0-9]{6}$/.test(cleanQuickPin)) {
+    const pinCheck = validateQuickPin(cleanQuickPin);
+    if (!pinCheck.valid) {
       return res.status(400).json({
         success: false,
-        error: "Quick Login PIN must be exactly 6 alphanumeric characters (at least 1 letter and 1 number, no special characters)."
+        error: pinCheck.error
       });
     }
   }
@@ -3574,6 +3841,7 @@ app.post("/api/auth/complete-password-reset", resetRateLimiter, (req, res) => {
     emp.reset_request_status = "none";
     emp.active_reset_token = "";
     emp.reset_token_expires_at = "";
+    saveUsersToDb(employees);
     return res.status(401).json({
       success: false,
       error: "This Temporary Reset Token has expired (15-minute validity). Please request a new token."
@@ -3597,7 +3865,6 @@ app.post("/api/auth/complete-password-reset", resetRateLimiter, (req, res) => {
   emp.reset_request_status = "none";
   emp.active_reset_token = "";
   emp.reset_token_expires_at = "";
-  saveUsersToDb(employees);
 
   const matchedReq = passwordResetRequests.find(
     r => r.emp_id.toLowerCase() === emp.emp_id.toLowerCase() && r.reset_token.toUpperCase() === cleanToken
@@ -3607,19 +3874,22 @@ app.post("/api/auth/complete-password-reset", resetRateLimiter, (req, res) => {
     matchedReq.completed_at = new Date().toISOString();
   }
 
+  saveResetRequestsToDb(passwordResetRequests);
+  saveUsersToDb(employees);
+  invalidateUserSessions(emp.emp_id);
+
   addAuditLog(
     "PASSWORD_RESET_COMPLETED",
     emp.emp_id,
     emp.full_name,
     "SUCCESS",
-    `${emp.full_name} (${emp.emp_id}) redeemed temporary token [${cleanToken}], updated password per institutional security policy, and activated account (1).`
+    `${emp.full_name} (${emp.emp_id}) redeemed temporary token, updated password per institutional security policy, and activated account (1).`
   );
 
-  const { password_hash, password_salt, quick_pin_hash, quick_pin_salt, ...safeEmp } = emp;
   return res.json({
     success: true,
     message: `Password successfully updated & account activated for ${emp.full_name} (${emp.emp_id})! You can now sign in with your regular password or 6-char quick PIN.`,
-    employee: safeEmp
+    employee: sanitizeEmployee(emp)
   });
 });
 
@@ -3643,10 +3913,10 @@ app.post("/api/auth/first-login-activate", resetRateLimiter, (req, res) => {
     return eIdLower === cleanId || numericSuffix === cleanId;
   });
 
-  if (!emp) {
-    return res.status(404).json({
+  if (!emp || emp.is_active === false) {
+    return res.status(401).json({
       success: false,
-      error: `Employee ID "${emp_id}" not found.`
+      error: "Invalid Employee ID or credentials."
     });
   }
 
@@ -3684,10 +3954,11 @@ app.post("/api/auth/first-login-activate", resetRateLimiter, (req, res) => {
 
   // Validate optional 6-char Quick Login PIN/Password
   if (cleanQuickPin) {
-    if (!/^(?=.*[a-zA-Z])(?=.*[0-9])[a-zA-Z0-9]{6}$/.test(cleanQuickPin)) {
+    const pinCheck = validateQuickPin(cleanQuickPin);
+    if (!pinCheck.valid) {
       return res.status(400).json({
         success: false,
-        error: "Quick Login PIN must be exactly 6 alphanumeric characters (at least 1 letter and 1 number, no special characters)."
+        error: pinCheck.error
       });
     }
     const pinH = hashSecret(cleanQuickPin);
@@ -3707,15 +3978,7 @@ app.post("/api/auth/first-login-activate", resetRateLimiter, (req, res) => {
   emp.last_password_reset = new Date().toISOString();
   emp.first_login_token = "";
 
-  // Invalidate any active sessions for this employee to require re-login
-  for (const [token, sess] of activeSessions.entries()) {
-    if (sess.emp_id && sess.emp_id.toLowerCase() === emp.emp_id.toLowerCase()) {
-      revokedTokens.add(token);
-      activeSessions.delete(token);
-      deleteSessionFromDb(token);
-    }
-  }
-
+  invalidateUserSessions(emp.emp_id);
   saveUsersToDb(employees);
 
   addAuditLog(
@@ -3743,20 +4006,32 @@ app.post("/api/extensions/toggle", requireAdmin, (req, res) => {
   const { id } = req.body;
   const adminActor = (req as any).user?.emp_id || "ADMIN";
   const ext = allowedExtensions.find(e => e.id === Number(id));
-  if (ext) {
-    ext.is_allowed = !ext.is_allowed;
-    saveExtensionsToDb(allowedExtensions);
-    addAuditLog("ADMIN_CONFIG", adminActor, `.${ext.extension}`, "SUCCESS", `Toggled extension .${ext.extension} to ${ext.is_allowed ? "ALLOWED" : "BLOCKED"}.`);
-    return res.json({ success: true, extension: ext, extensions: allowedExtensions });
+  if (!ext) {
+    return res.status(404).json({ success: false, error: "Extension rule not found." });
   }
-  res.status(404).json({ success: false, error: "Extension rule not found." });
+  if (!ext.is_allowed && DANGEROUS_UPLOAD_EXTENSIONS.has(ext.extension.toLowerCase())) {
+    return res.status(403).json({
+      success: false,
+      error: `Security Policy: .${ext.extension} is permanently blocked (executable/script/active markup) and cannot be enabled.`
+    });
+  }
+  ext.is_allowed = !ext.is_allowed;
+  saveExtensionsToDb(allowedExtensions);
+  addAuditLog("ADMIN_CONFIG", adminActor, `.${ext.extension}`, "SUCCESS", `Toggled extension .${ext.extension} to ${ext.is_allowed ? "ALLOWED" : "BLOCKED"}.`);
+  return res.json({ success: true, extension: ext, extensions: allowedExtensions });
 });
 
 app.post("/api/extensions/add", requireAdmin, (req, res) => {
   const { extension, category } = req.body;
   const adminActor = (req as any).user?.emp_id || "ADMIN";
-  const extClean = (extension || "").trim().toLowerCase().replace(/^\.+/, "");
-  if (!extClean) return res.status(400).json({ success: false, error: "Valid extension string required." });
+  const extClean = (extension || "").trim().toLowerCase().replace(/^\.+/, "").replace(/[^a-z0-9]/g, "");
+  if (!extClean) return res.status(400).json({ success: false, error: "Valid alphanumeric extension string required." });
+  if (DANGEROUS_UPLOAD_EXTENSIONS.has(extClean)) {
+    return res.status(403).json({
+      success: false,
+      error: `Security Policy: .${extClean} is permanently blocked (executable/script/active markup) and cannot be whitelisted.`
+    });
+  }
 
   let ext = allowedExtensions.find(e => e.extension.toLowerCase() === extClean);
   if (!ext) {
@@ -3891,44 +4166,68 @@ app.post("/api/admin/file-action", requireAdmin, (req, res) => {
   const adminActor = adminSession?.emp_id || "ADMIN";
 
   if (action === "extend_ttl") {
-    file.expires_at = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+    const hours = Number(file.ttl_hours) > 0 ? Number(file.ttl_hours) : 48;
+    file.is_pinned = false;
+    file.expires_at = new Date(Date.now() + hours * 3600 * 1000).toISOString();
     saveFilesToDb(vaultFiles, filePinMap);
-    addAuditLog("ADMIN_EXTEND_TTL", adminActor, file.original_name, "SUCCESS", "Reset auto-purge timer to full 48 hours.");
-    return res.json({ success: true, message: `Reset 48h timer for ${file.original_name}`, file });
+    addAuditLog("ADMIN_EXTEND_TTL", adminActor, file.original_name, "SUCCESS", `Reset auto-purge timer to ${hours} hours.`);
+    const { storage_path: _sp, encryption_salt: _es, encryption_iv: _ei, ...safeFile } = file;
+    return res.json({ success: true, message: `Reset ${hours}h timer for ${file.original_name}`, file: safeFile });
   }
 
   if (action === "toggle_protection") {
     const oldPin = filePinMap.get(Number(file.id)) || (file.is_passwordless ? "PWDLESS_PUBLIC" : "");
-    file.is_passwordless = !file.is_passwordless;
+    const nextPasswordless = !file.is_passwordless;
     let newPin = "PWDLESS_PUBLIC";
-    if (!file.is_passwordless) {
+    let generatedPin = "";
+
+    if (!nextPasswordless) {
       if (req.body.pin) {
         const pinCheck = isValidProtectionPin(req.body.pin);
         if (!pinCheck.valid) {
-          file.is_passwordless = true;
           return res.status(400).json({ success: false, error: pinCheck.error });
         }
-        newPin = req.body.pin.trim();
+        newPin = String(req.body.pin).trim();
       } else {
-        newPin = "12569c";
+        const uploaderEmp = employees.find(e => e.emp_id.toLowerCase() === String(file.uploaded_by_emp_id || "").toLowerCase());
+        newPin = generateRandomProtectionPin(uploaderEmp);
+        generatedPin = newPin;
       }
     }
-    filePinMap.set(Number(file.id), newPin);
 
-    if (fs.existsSync(file.storage_path) && oldPin) {
-      try {
-        const dec = decryptVaultFileBuffer(file, oldPin);
-        if (dec) {
-          const { encrypted, saltHex, ivHex } = encryptData(dec, newPin);
-          fs.writeFileSync(file.storage_path, encrypted);
-          file.encryption_salt = saltHex;
-          file.encryption_iv = ivHex;
-        }
-      } catch (_e) {}
+    if (file.is_link && file.link_url) {
+      if (!nextPasswordless) {
+        const { encrypted, saltHex, ivHex } = encryptData(Buffer.from(file.link_url, "utf-8"), newPin);
+        file.storage_path = encrypted.toString("hex");
+        file.encryption_salt = saltHex;
+        file.encryption_iv = ivHex;
+      } else {
+        file.storage_path = "";
+        file.encryption_salt = "";
+        file.encryption_iv = "";
+      }
+    } else if (file.storage_path && fs.existsSync(file.storage_path) && oldPin) {
+      const dec = decryptVaultFileBuffer(file, oldPin);
+      if (!dec) {
+        return res.status(500).json({ success: false, error: "Could not re-encrypt file: key escrow unavailable." });
+      }
+      const { encrypted, saltHex, ivHex } = encryptData(dec, newPin);
+      fs.writeFileSync(file.storage_path, encrypted);
+      file.encryption_salt = saltHex;
+      file.encryption_iv = ivHex;
     }
+
+    file.is_passwordless = nextPasswordless;
+    filePinMap.set(Number(file.id), newPin);
     saveFilesToDb(vaultFiles, filePinMap);
-    addAuditLog("ADMIN_ACCESS_TOGGLE", adminActor, file.original_name, "SUCCESS", `Changed access mode to ${file.is_passwordless ? "Public (Open)" : "Protected"}.`);
-    return res.json({ success: true, message: `Updated access level for ${file.original_name}`, file });
+    addAuditLog("ADMIN_ACCESS_TOGGLE", adminActor, file.original_name, "SUCCESS", `Changed access mode to ${file.is_passwordless ? "Public (Open)" : "PIN Protected"}.`);
+    const { storage_path: _sp, encryption_salt: _es, encryption_iv: _ei, ...safeFile } = file;
+    return res.json({
+      success: true,
+      message: `Updated access level for ${file.original_name}`,
+      generatedPin: generatedPin || undefined,
+      file: safeFile
+    });
   }
 
   if (action === "restore") {
@@ -3938,14 +4237,15 @@ app.post("/api/admin/file-action", requireAdmin, (req, res) => {
     saveFilesToDb(vaultFiles, filePinMap);
     markUploadHistoryStatus(file.id, "ACTIVE");
     addAuditLog("ADMIN_RESTORE_FILE", adminActor, file.original_name, "SUCCESS", `Restored ${file.original_name} to active repository.`);
-    return res.json({ success: true, message: `Restored ${file.original_name} to active repository`, file });
+    const { storage_path: _sp, encryption_salt: _es, encryption_iv: _ei, ...safeFile } = file;
+    return res.json({ success: true, message: `Restored ${file.original_name} to active repository`, file: safeFile });
   }
 
   if (action === "force_purge") {
     file.is_deleted = true;
     file.deleted_at = new Date().toISOString();
     file.deleted_by = "admin";
-    if (fs.existsSync(file.storage_path)) {
+    if (file.storage_path && fs.existsSync(file.storage_path)) {
       try { fs.unlinkSync(file.storage_path); } catch (_e) {}
     }
     const idx = vaultFiles.findIndex(f => f.id === file.id);
@@ -3959,73 +4259,114 @@ app.post("/api/admin/file-action", requireAdmin, (req, res) => {
   res.status(400).json({ success: false, error: "Unsupported admin action." });
 });
 
+function countOtherActiveMasterAdmins(excludeId: number): number {
+  return employees.filter(
+    e =>
+      e.id !== excludeId &&
+      (e.is_master_admin || e.user_type === "master_admin") &&
+      e.is_active !== false &&
+      e.is_activated !== false
+  ).length;
+}
+
 // Employee Role, Admin Promotion/Removal & Permission Toggle API
 app.post("/api/employees/toggle", requireAdmin, (req, res) => {
   const { id, field, role_value } = req.body;
   const adminUser = (req as any).user as ActiveSession;
   const actorId = adminUser?.emp_id || "ADMIN";
+  const isMasterCaller = Boolean(adminUser?.is_master_admin);
   const emp = employees.find(e => e.id === Number(id));
   if (!emp) {
     return res.status(404).json({ success: false, error: "Employee not found." });
   }
 
-  if (field === "admin") {
-    if (emp.user_type === "admin" || emp.is_admin) {
-      emp.user_type = "regular";
-      emp.is_admin = false;
-      emp.is_master_admin = false;
-      addAuditLog("MASTER_ADMIN_REVOKE", actorId, emp.full_name, "SUCCESS", `Removed Admin privileges from ${emp.emp_id} (${emp.full_name}).`);
-    } else {
-      emp.user_type = "admin";
-      emp.is_admin = true;
-      emp.passwordless_allowed = true;
-      emp.printer_access_allowed = true;
-      addAuditLog("MASTER_ADMIN_PROMOTE", actorId, emp.full_name, "SUCCESS", `Promoted ${emp.emp_id} (${emp.full_name}) to Campus Admin.`);
+  const isSelf = actorId.toLowerCase() === emp.emp_id.toLowerCase();
+  const targetIsMaster = Boolean(emp.is_master_admin || emp.user_type === "master_admin");
+  const targetIsAdmin = Boolean(targetIsMaster || emp.is_admin || emp.user_type === "admin");
+
+  if (!isMasterCaller && targetIsAdmin) {
+    return res.status(403).json({
+      success: false,
+      error: "Access Denied: Only Master Administrator can modify Administrator or Master Administrator accounts."
+    });
+  }
+
+  if (field === "admin" || field === "role") {
+    if (isSelf) {
+      return res.status(400).json({
+        success: false,
+        error: "Safety Policy: You cannot change or demote your own active account role."
+      });
     }
-  } else if (field === "role") {
-    if (role_value) {
-      const cleanRole = String(role_value).toLowerCase();
-      if (cleanRole === "master_admin") {
-        emp.user_type = "master_admin";
-        emp.is_admin = true;
-        emp.is_master_admin = true;
-        emp.passwordless_allowed = true;
-        emp.printer_access_allowed = true;
-      } else if (cleanRole === "admin") {
+
+    if (field === "admin") {
+      if (!isMasterCaller) {
+        return res.status(403).json({
+          success: false,
+          error: "Access Denied: Only Master Administrator can promote or revoke Campus Administrator privileges."
+        });
+      }
+      if (targetIsMaster && countOtherActiveMasterAdmins(emp.id) === 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Safety Policy: Cannot demote the last active Master Administrator."
+        });
+      }
+      if (emp.user_type === "admin" || emp.is_admin) {
+        emp.user_type = "regular";
+        emp.is_admin = false;
+        emp.is_master_admin = false;
+        addAuditLog("MASTER_ADMIN_REVOKE", actorId, emp.full_name, "SUCCESS", `Removed Admin privileges from ${emp.emp_id} (${emp.full_name}).`);
+      } else {
         emp.user_type = "admin";
         emp.is_admin = true;
         emp.is_master_admin = false;
         emp.passwordless_allowed = true;
         emp.printer_access_allowed = true;
-      } else if (cleanRole === "superuser") {
-        emp.user_type = "superuser";
-        emp.is_admin = false;
-        emp.is_master_admin = false;
-        emp.passwordless_allowed = true;
-        emp.printer_access_allowed = true;
-      } else {
-        emp.user_type = "regular";
-        emp.is_admin = false;
-        emp.is_master_admin = false;
-        emp.passwordless_allowed = false;
-        emp.printer_access_allowed = false;
+        addAuditLog("MASTER_ADMIN_PROMOTE", actorId, emp.full_name, "SUCCESS", `Promoted ${emp.emp_id} (${emp.full_name}) to Campus Admin.`);
       }
     } else {
-      const roleCycle: Array<"regular" | "superuser" | "admin"> = ["regular", "superuser", "admin"];
-      const currentIdx = roleCycle.indexOf(emp.user_type as any);
-      const nextRole = roleCycle[(currentIdx + 1) % roleCycle.length];
+      let nextRole: "regular" | "superuser" | "admin" | "master_admin" = "regular";
+      if (role_value) {
+        const cleanRole = String(role_value).toLowerCase();
+        if (cleanRole === "master_admin" || cleanRole === "admin" || cleanRole === "superuser" || cleanRole === "regular") {
+          nextRole = cleanRole;
+        } else {
+          return res.status(400).json({ success: false, error: `Invalid user role: "${cleanRole}".` });
+        }
+      } else {
+        const roleCycle: Array<"regular" | "superuser" | "admin"> = isMasterCaller ? ["regular", "superuser", "admin"] : ["regular", "superuser"];
+        const currentIdx = roleCycle.indexOf(emp.user_type as any);
+        nextRole = roleCycle[(currentIdx + 1) % roleCycle.length];
+      }
+
+      if ((nextRole === "admin" || nextRole === "master_admin") && !isMasterCaller) {
+        return res.status(403).json({
+          success: false,
+          error: "Access Denied: Only Master Administrator can assign Administrator or Master Administrator roles."
+        });
+      }
+
+      if (targetIsMaster && nextRole !== "master_admin" && countOtherActiveMasterAdmins(emp.id) === 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Safety Policy: Cannot demote the last active Master Administrator."
+        });
+      }
+
       emp.user_type = nextRole;
-      emp.is_admin = nextRole === "admin";
-      emp.is_master_admin = false;
-      if (nextRole === "superuser" || nextRole === "admin") {
+      emp.is_master_admin = nextRole === "master_admin";
+      emp.is_admin = nextRole === "admin" || nextRole === "master_admin";
+      if (nextRole === "superuser" || nextRole === "admin" || nextRole === "master_admin") {
         emp.passwordless_allowed = true;
         emp.printer_access_allowed = true;
       } else {
         emp.passwordless_allowed = false;
         emp.printer_access_allowed = false;
       }
+      addAuditLog("ADMIN_ROLE_UPDATE", actorId, emp.full_name, "SUCCESS", `Updated role for ${emp.emp_id} to ${emp.user_type.toUpperCase()}.`);
     }
-    addAuditLog("ADMIN_ROLE_UPDATE", actorId, emp.full_name, "SUCCESS", `Updated role for ${emp.emp_id} to ${emp.user_type.toUpperCase()}.`);
+    invalidateUserSessions(emp.emp_id);
   } else if (field === "passwordless") {
     emp.passwordless_allowed = !emp.passwordless_allowed;
     addAuditLog("ADMIN_PERM_UPDATE", actorId, emp.full_name, "SUCCESS", `${emp.passwordless_allowed ? "Granted" : "Revoked"} passwordless public upload right for ${emp.emp_id}.`);
@@ -4033,11 +4374,25 @@ app.post("/api/employees/toggle", requireAdmin, (req, res) => {
     emp.printer_access_allowed = !emp.printer_access_allowed;
     addAuditLog("ADMIN_PRINTER_UPDATE", actorId, emp.full_name, "SUCCESS", `${emp.printer_access_allowed ? "Granted" : "Revoked"} printer access right for ${emp.emp_id}.`);
   } else if (field === "activated") {
+    if (isSelf) {
+      return res.status(400).json({ success: false, error: "Safety Policy: You cannot deactivate your own active session." });
+    }
+    if (targetIsMaster && emp.is_activated && countOtherActiveMasterAdmins(emp.id) === 0) {
+      return res.status(400).json({ success: false, error: "Safety Policy: Cannot unactivate the last active Master Administrator." });
+    }
     emp.is_activated = !emp.is_activated;
     if (emp.is_activated) emp.must_change_password = false;
+    else invalidateUserSessions(emp.emp_id);
     addAuditLog("ADMIN_USER_STATUS", actorId, emp.full_name, "SUCCESS", `Set activation status for ${emp.emp_id} to ${emp.is_activated ? "Activated (1)" : "Pending First Login (0)"}.`);
   } else if (field === "active") {
+    if (isSelf) {
+      return res.status(400).json({ success: false, error: "Safety Policy: You cannot disable your own active account." });
+    }
+    if (targetIsMaster && emp.is_active !== false && countOtherActiveMasterAdmins(emp.id) === 0) {
+      return res.status(400).json({ success: false, error: "Safety Policy: Cannot disable the last active Master Administrator." });
+    }
     emp.is_active = !emp.is_active;
+    if (!emp.is_active) invalidateUserSessions(emp.emp_id);
     addAuditLog("ADMIN_USER_ACCESS", actorId, emp.full_name, "SUCCESS", `${emp.is_active ? "Enabled" : "Disabled"} account access for ${emp.emp_id}.`);
   }
 
@@ -4053,24 +4408,49 @@ app.post("/api/employees/delete", requireMasterAdmin, (req, res) => {
   if (idx === -1) {
     return res.status(404).json({ success: false, error: "Employee not found." });
   }
+  if (employees[idx].emp_id.toLowerCase() === adminUser.emp_id.toLowerCase()) {
+    return res.status(400).json({ success: false, error: "Safety Policy: You cannot delete your own active account." });
+  }
   if (employees[idx].is_master_admin || employees[idx].user_type === "master_admin") {
     return res.status(400).json({ success: false, error: "Master Admin account cannot be deleted." });
   }
   const removed = employees[idx];
   employees.splice(idx, 1);
+  invalidateUserSessions(removed.emp_id);
   saveUsersToDb(employees);
   addAuditLog("REMOVE_EMPLOYEE", adminUser.emp_id, removed.full_name, "SUCCESS", `Removed employee ${removed.emp_id} from directory.`);
   res.json({ success: true });
 });
 
-// Clear Audit Logs API (Requires Administrator Privileges)
-app.post("/api/logs/clear", requireAdmin, (req, res) => {
+// Clear Audit Logs API (Strictly Master Administrator Only)
+app.post("/api/logs/clear", requireMasterAdmin, (req, res) => {
   const adminUser = (req as any).user as ActiveSession;
-  auditLogs = clearAuditLogsInDb(adminUser?.emp_id || "ADMIN");
+  auditLogs = clearAuditLogsInDb(adminUser?.emp_id || "MASTER_ADMIN");
   res.json({ success: true, logs: auditLogs });
 });
 
-// Unified Role-Based Campus Login API (Fast O(1) Verification + Non-Blocking Async Persistence)
+function buildPublicUserPayload(emp: ServerEmployee) {
+  const isMaster = Boolean(emp.is_master_admin || emp.user_type === "master_admin");
+  const isAdmin = Boolean(isMaster || emp.is_admin || emp.user_type === "admin");
+  const isSuper = Boolean(isAdmin || emp.is_superuser || emp.user_type === "superuser");
+  return {
+    empId: emp.emp_id,
+    username: emp.emp_id.toLowerCase(),
+    fullName: emp.full_name,
+    role: isMaster
+      ? `Master Administrator (${emp.department})`
+      : isAdmin
+      ? `Campus Administrator (${emp.department})`
+      : `${emp.designation} (${emp.department})`,
+    department: emp.department,
+    isSuperuser: isSuper,
+    isAdmin,
+    isMasterAdmin: isMaster,
+    passwordlessAllowed: emp.passwordless_allowed !== false
+  };
+}
+
+// Unified Role-Based Campus Login API
 app.post("/api/auth/login", authRateLimiter, (req, res) => {
   const { emp_id, password } = req.body || {};
   const rawId = String(emp_id || "").trim();
@@ -4091,58 +4471,7 @@ app.post("/api/auth/login", authRateLimiter, (req, res) => {
     });
   }
 
-  // 1. Check Master Admin credentials (EMP-1001, MASTER, ADMIN, AKISH, EMP-ADMIN)
-  const isMasterAdminIdentifier =
-    cleanId === "master" ||
-    cleanId === "master_admin" ||
-    cleanId === "admin" ||
-    cleanId === "akish" ||
-    cleanId === "emp-admin" ||
-    cleanId === "emp-1001" ||
-    cleanId === "1001";
-
-  const masterEmp = employees.find(e => e.is_master_admin || e.emp_id.toLowerCase() === "akish" || e.emp_id.toLowerCase() === "emp-1001");
-
-  if (isMasterAdminIdentifier && masterEmp) {
-    const isFastMasterMatch =
-      verifySecret(rawPass, masterEmp.password_hash, masterEmp.password_salt) ||
-      verifySecret(rawPass, masterEmp.quick_pin_hash, masterEmp.quick_pin_salt);
-
-    if (isFastMasterMatch) {
-      const sessionToken = createSession(masterEmp);
-      setImmediate(() => {
-        try {
-          addAuditLog("AUTH_LOGIN", masterEmp.emp_id, "-", "SUCCESS", "Master Admin authenticated via unified Campus Login Portal.");
-        } catch {}
-      });
-      return res.json({
-        success: true,
-        token: sessionToken,
-        user: {
-          empId: masterEmp.emp_id,
-          username: "akish",
-          fullName: masterEmp.full_name,
-          role: "Master Administrator (Full Governance)",
-          department: masterEmp.department,
-          isSuperuser: true,
-          isAdmin: true,
-          isMasterAdmin: true
-        }
-      });
-    } else {
-      setImmediate(() => {
-        try {
-          addAuditLog("AUTH_FAILED", rawId.toUpperCase(), "-", "DENIED", "Invalid password attempt for Master Admin account.");
-        } catch {}
-      });
-      return res.status(401).json({
-        success: false,
-        error: "Invalid Employee ID, Password, or 6-character Quick PIN."
-      });
-    }
-  }
-
-  // 2. Check Faculty / Admin / Employee Directory by Employee ID (or numeric suffix / full name / email)
+  // Match directory account by Employee ID (or numeric suffix / full name / email)
   const matchedEmp = employees.find(e => {
     const eIdLower = e.emp_id.toLowerCase();
     const numericSuffix = eIdLower.replace(/^emp-/, "");
@@ -4166,19 +4495,19 @@ app.post("/api/auth/login", authRateLimiter, (req, res) => {
     });
   }
 
-  const expectedInitialPass = `${matchedEmp.emp_id}@2027`;
+  if (matchedEmp.is_active === false) {
+    setImmediate(() => {
+      try {
+        addAuditLog("AUTH_DISABLED_BLOCK", matchedEmp.emp_id, "-", "DENIED", "Blocked login attempt on disabled account.");
+      } catch {}
+    });
+    return res.status(403).json({
+      success: false,
+      error: "This account has been disabled by an administrator. Contact Master Admin."
+    });
+  }
 
-  // Check initial default password only for unactivated / first-login accounts
-  const isInitialPassValid =
-    (!matchedEmp.is_activated || matchedEmp.must_change_password) &&
-    rawPass.toLowerCase() === expectedInitialPass.toLowerCase();
-  const isTestConvenienceValid =
-    matchedEmp.emp_id.toLowerCase() === "test" &&
-    (rawPass === "Test@134" || rawPass === "Test@123" || rawPass === "123456");
-  const isRegularPassValid =
-    isInitialPassValid ||
-    isTestConvenienceValid ||
-    verifySecret(rawPass, matchedEmp.password_hash, matchedEmp.password_salt);
+  const isRegularPassValid = verifySecret(rawPass, matchedEmp.password_hash, matchedEmp.password_salt);
   const isQuickPinValid =
     !isRegularPassValid &&
     verifySecret(rawPass, matchedEmp.quick_pin_hash, matchedEmp.quick_pin_salt);
@@ -4195,8 +4524,25 @@ app.post("/api/auth/login", authRateLimiter, (req, res) => {
     });
   }
 
-  // Enforce mandatory password change on first login for new unactivated users
-  if (!matchedEmp.is_activated || matchedEmp.must_change_password) {
+  // Upgrade legacy PBKDF2 hash transparently to 120k iterations
+  let upgradedHash = false;
+  if (isRegularPassValid && !matchedEmp.password_hash.startsWith("v2:")) {
+    const { hashHex, saltHex } = hashSecret(rawPass);
+    matchedEmp.password_hash = hashHex;
+    matchedEmp.password_salt = saltHex;
+    upgradedHash = true;
+  } else if (isQuickPinValid && !matchedEmp.quick_pin_hash.startsWith("v2:")) {
+    const { hashHex, saltHex } = hashSecret(rawPass);
+    matchedEmp.quick_pin_hash = hashHex;
+    matchedEmp.quick_pin_salt = saltHex;
+    upgradedHash = true;
+  }
+  if (upgradedHash) {
+    saveUsersToDb(employees);
+  }
+
+  // Enforce mandatory password change on first login for unactivated non-master users
+  if ((!matchedEmp.is_activated || matchedEmp.must_change_password) && !matchedEmp.is_master_admin) {
     setImmediate(() => {
       try {
         addAuditLog(
@@ -4222,10 +4568,8 @@ app.post("/api/auth/login", authRateLimiter, (req, res) => {
     });
   }
 
-  const sessionToken = createSession(matchedEmp);
-  const isEmpMasterAdmin = Boolean(matchedEmp.is_master_admin || matchedEmp.user_type === "master_admin" || matchedEmp.emp_id.toUpperCase() === "EMP-1001");
-  const isEmpAdmin = Boolean(isEmpMasterAdmin || matchedEmp.is_admin || matchedEmp.user_type === "admin");
-  const isEmpSuper = Boolean(isEmpAdmin || matchedEmp.user_type === "superuser");
+  const { token: sessionToken, expires_at } = createSession(matchedEmp);
+  setSessionCookie(req, res, sessionToken);
 
   setImmediate(() => {
     try {
@@ -4242,40 +4586,128 @@ app.post("/api/auth/login", authRateLimiter, (req, res) => {
   return res.json({
     success: true,
     token: sessionToken,
-    user: {
-      empId: matchedEmp.emp_id,
-      username: matchedEmp.emp_id.toLowerCase(),
-      fullName: matchedEmp.full_name,
-      role: isEmpMasterAdmin
-        ? `Master Administrator (${matchedEmp.department})`
-        : isEmpAdmin
-        ? `Campus Administrator (${matchedEmp.department})`
-        : `${matchedEmp.designation} (${matchedEmp.department})`,
-      department: matchedEmp.department,
-      isSuperuser: isEmpSuper,
-      isAdmin: isEmpAdmin,
-      isMasterAdmin: isEmpMasterAdmin
-    }
+    expiresAt: expires_at,
+    user: buildPublicUserPayload(matchedEmp)
   });
 });
 
-// User Logout API (Instant non-blocking session revocation)
+// Current Authenticated Session Info (Used by frontend hydration)
+app.get("/api/auth/me", (req, res) => {
+  const session = getSessionFromRequest(req);
+  if (!session) {
+    clearSessionCookie(req, res);
+    return res.json({ success: true, authenticated: false, user: null });
+  }
+  const emp = employees.find(e => e.emp_id.toLowerCase() === session.emp_id.toLowerCase());
+  if (!emp || emp.is_active === false) {
+    clearSessionCookie(req, res);
+    return res.json({ success: true, authenticated: false, user: null });
+  }
+  return res.json({
+    success: true,
+    authenticated: true,
+    expiresAt: session.expires_at,
+    user: buildPublicUserPayload(emp)
+  });
+});
+
+// Refresh Session (Sliding 15-min extension on active user interaction)
+app.post("/api/auth/refresh", requireAuth, (req, res) => {
+  const currentSession = (req as any).user as ActiveSession;
+  const emp = employees.find(e => e.emp_id.toLowerCase() === currentSession.emp_id.toLowerCase());
+  if (!emp || emp.is_active === false) {
+    revokeSingleToken(currentSession.token);
+    clearSessionCookie(req, res);
+    return res.status(401).json({ success: false, error: "Session no longer valid." });
+  }
+  revokeSingleToken(currentSession.token);
+  const { token, expires_at } = createSession(emp);
+  setSessionCookie(req, res, token);
+  return res.json({
+    success: true,
+    token,
+    expiresAt: expires_at,
+    user: buildPublicUserPayload(emp)
+  });
+});
+
+// Self-Service Change Password / Quick PIN for Logged-In Faculty & Staff
+app.post("/api/auth/change-password", requireAuth, (req, res) => {
+  const session = (req as any).user as ActiveSession;
+  const { current_password, new_password, quick_pin } = req.body || {};
+  const cleanCur = String(current_password || "").trim();
+  const cleanNew = String(new_password || "").trim();
+  const cleanPin = String(quick_pin || "").trim();
+
+  const emp = employees.find(e => e.emp_id.toLowerCase() === session.emp_id.toLowerCase());
+  if (!emp) {
+    return res.status(404).json({ success: false, error: "Account not found." });
+  }
+  if (!cleanCur) {
+    return res.status(400).json({ success: false, error: "Current password or Quick PIN is required." });
+  }
+  const curValid =
+    verifySecret(cleanCur, emp.password_hash, emp.password_salt) ||
+    verifySecret(cleanCur, emp.quick_pin_hash, emp.quick_pin_salt);
+  if (!curValid) {
+    return res.status(401).json({ success: false, error: "Current password is incorrect." });
+  }
+  if (!cleanNew && !cleanPin) {
+    return res.status(400).json({ success: false, error: "Provide a new password and/or 6-character Quick PIN." });
+  }
+
+  if (cleanNew) {
+    const policy = validateGooglePasswordPolicy(cleanNew, emp.emp_id);
+    if (!policy.valid) {
+      return res.status(400).json({ success: false, error: policy.error });
+    }
+    const { hashHex, saltHex } = hashSecret(cleanNew);
+    emp.password_hash = hashHex;
+    emp.password_salt = saltHex;
+    emp.last_password_reset = new Date().toISOString();
+    emp.is_activated = true;
+    emp.must_change_password = false;
+  }
+
+  if (cleanPin) {
+    const pinCheck = validateQuickPin(cleanPin);
+    if (!pinCheck.valid) {
+      return res.status(400).json({ success: false, error: pinCheck.error });
+    }
+    const { hashHex, saltHex } = hashSecret(cleanPin);
+    emp.quick_pin_hash = hashHex;
+    emp.quick_pin_salt = saltHex;
+  }
+
+  saveUsersToDb(employees);
+  invalidateUserSessions(emp.emp_id);
+  const { token, expires_at } = createSession(emp);
+  setSessionCookie(req, res, token);
+
+  addAuditLog("SELF_CREDENTIAL_UPDATE", emp.emp_id, emp.full_name, "SUCCESS", `${emp.emp_id} updated their password/Quick PIN via self-service.`);
+
+  return res.json({
+    success: true,
+    message: "Credentials updated successfully.",
+    token,
+    expiresAt: expires_at,
+    user: buildPublicUserPayload(emp)
+  });
+});
+
+// User Logout API (Instant session revocation + HttpOnly cookie clear)
 app.post("/api/auth/logout", (req, res) => {
   const session = getSessionFromRequest(req);
-  const rawToken = req.headers["x-session-token"] || 
-    (req.headers.authorization && req.headers.authorization.replace(/^Bearer\s+/i, "")) ||
-    req.body?.token;
+  const cookieToken = getCookieToken(req);
+  const headerToken =
+    req.headers["x-session-token"] ||
+    (typeof req.headers.authorization === "string" && req.headers.authorization.replace(/^Bearer\s+/i, ""));
 
-  if (rawToken) {
-    const cleanToken = String(rawToken).trim();
-    revokedTokens.add(cleanToken);
-    activeSessions.delete(cleanToken);
-    setImmediate(() => {
-      try {
-        deleteSessionFromDb(cleanToken);
-      } catch {}
-    });
+  for (const t of [cookieToken, headerToken ? String(headerToken).trim() : "", session?.token || ""]) {
+    if (t) revokeSingleToken(t);
   }
+
+  clearSessionCookie(req, res);
 
   const actor = session ? session.emp_id : "USER";
   setImmediate(() => {
@@ -4289,6 +4721,65 @@ app.post("/api/auth/logout", (req, res) => {
   res.setHeader("Expires", "0");
 
   return res.json({ success: true, message: "Logged out successfully." });
+});
+
+// Student/Staff Note Moderation Reporting & Admin Queue
+app.post("/api/files/report", uploadRateLimiter, (req, res) => {
+  const session = getSessionFromRequest(req);
+  const { file_id, reason, details } = req.body || {};
+  const file = vaultFiles.find(f => f.id === Number(file_id) && !f.is_deleted);
+  if (!file) {
+    return res.status(404).json({ success: false, error: "Study note not found." });
+  }
+  const cleanReason = String(reason || "").trim().slice(0, 80);
+  const cleanDetails = String(details || "").trim().slice(0, 400);
+  if (!cleanReason) {
+    return res.status(400).json({ success: false, error: "Please select a reason for reporting this study note." });
+  }
+
+  const reporterId = session ? session.emp_id : "STUDENT_VISITOR";
+  const reporterName = session ? session.full_name : "Campus Student / Visitor";
+  const reasonText = cleanDetails ? `${cleanReason} — ${cleanDetails}` : cleanReason;
+  const report = addNoteReportToDb(
+    file.id,
+    decodeFilename(file.original_name),
+    `${reporterName} (${reporterId})`,
+    reasonText
+  );
+
+  addAuditLog("NOTE_REPORTED", reporterId, file.original_name, "SUCCESS", `Reported for "${cleanReason}"${cleanDetails ? `: ${cleanDetails}` : ""}.`);
+  return res.json({ success: true, report, message: "Report submitted to Campus Administrators for review." });
+});
+
+app.get("/api/admin/reports", requireAdmin, (_req, res) => {
+  return res.json({
+    success: true,
+    reports: getNoteReportsFromDb()
+  });
+});
+
+app.post("/api/admin/reports/resolve", requireAdmin, (req, res) => {
+  const session = (req as any).user as ActiveSession;
+  const { id, action, purge_file } = req.body || {};
+  const existing = getNoteReportsFromDb().find(r => r.id === Number(id));
+  if (!existing) {
+    return res.status(404).json({ success: false, error: "Report not found." });
+  }
+  const status: "reviewed" | "dismissed" = action === "dismiss" ? "dismissed" : "reviewed";
+  updateNoteReportStatusInDb(existing.id, status);
+  const updated = { ...existing, status };
+  if (purge_file) {
+    const file = vaultFiles.find(f => f.id === updated.file_id && !f.is_deleted);
+    if (file) {
+      file.is_deleted = true;
+      file.deleted_at = new Date().toISOString();
+      file.deleted_by = "admin";
+      saveFilesToDb(vaultFiles, filePinMap);
+      markUploadHistoryStatus(file.id, "DELETED");
+    }
+  }
+  addAuditLog("REPORT_RESOLVED", session.emp_id, updated.file_name, "SUCCESS", `Marked report #${updated.id} as ${status}${purge_file ? " & removed note" : ""}.`);
+  return res.json({ success: true, report: updated, reports: getNoteReportsFromDb() });
 });
 
 // Input Security Validator for Vulnerability, Exploitation & Anti-Pornography Student Safety
@@ -4554,14 +5045,12 @@ This gives us two independent linear equations in three variables (\`x\`, \`b\`,
     }
   }
 
-  // 3. Check for pure arithmetic expressions
+  // 3. Check for pure arithmetic expressions (safe recursive parser — zero dynamic Function/eval)
   if (/^[\d\s+\-*/().]+$/.test(raw) && /[+\-*/]/.test(raw)) {
-    try {
-      const result = Function(`"use strict"; return (${raw});`)();
-      if (typeof result === "number" && Number.isFinite(result)) {
-        return `🦊 **Calculation Result:**\n\n\`${raw} = ${result}\``;
-      }
-    } catch (_e) {}
+    const result = safeEvaluateArithmetic(raw);
+    if (result !== null) {
+      return `🦊 **Calculation Result:**\n\n\`${raw} = ${result}\``;
+    }
   }
 
   // 4. Check for Vault file / subject / grade / public / protected inquiries
@@ -4647,20 +5136,24 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-// Foxxy Chatbot API Endpoint (Ultra-Fast Low-Latency Gemini API + Live Weather + Vault Engine + Rate Limiting)
-app.post("/api/foxxy/chat", chatRateLimiter, async (req, res) => {
+// Foxxy Chatbot API Endpoint (Authenticated Faculty / Staff + Rate Limiting + Safe Guards)
+app.post("/api/foxxy/chat", requireAuth, chatRateLimiter, async (req, res) => {
   try {
-    const { message, history, currentUser, userRole } = req.body || {};
+    const { message, history } = req.body || {};
 
     if (!message || typeof message !== "string" || !message.trim()) {
       return res.status(400).json({ success: false, error: "A plain-text message is required." });
     }
 
-    const session = getSessionFromRequest(req);
-    const effectiveUserName = session ? session.full_name : (currentUser || "Guest");
-    const effectiveRole = session
-      ? (session.is_master_admin ? "Master Administrator" : session.is_admin ? "Campus Administrator" : "Faculty")
-      : (userRole || "Student / Campus Visitor");
+    const session = (req as any).user as ActiveSession;
+    const effectiveUserName = session.full_name;
+    const effectiveRole = session.is_master_admin
+      ? "Master Administrator"
+      : session.is_admin
+      ? "Campus Administrator"
+      : session.is_superuser
+      ? "Superuser Faculty"
+      : "Faculty";
 
     // Validate input ONLY for attachments, cyber vulnerabilities/exploitation, and pornography/sex-related content
     const securityCheck = validateFoxxyInputSecurity(message, req.body);
@@ -4794,7 +5287,7 @@ ${fileSummary || "  <!-- No files currently in vault -->"}
       try {
         reply = await callModel("gemini-flash-latest");
       } catch (_err2) {
-        reply = `🦊 I'm here to help, **${currentUser || "there"}**! The AI model is experiencing a brief traffic spike—please send your message **"${trimmedMsg}"** once more and I'll answer right away.`;
+        reply = `🦊 I'm here to help, **${effectiveUserName || "there"}**! The AI model is experiencing a brief traffic spike—please send your message **"${trimmedMsg}"** once more and I'll answer right away.`;
       }
     }
 
@@ -4802,7 +5295,7 @@ ${fileSummary || "  <!-- No files currently in vault -->"}
   } catch (_err) {
     return res.json({
       success: true,
-      reply: `🦊 **Hello ${req.body?.currentUser || "there"}!** Please try sending your question again.`
+      reply: `🦊 **Hello there!** Please try sending your question again.`
     });
   }
 });
@@ -4827,6 +5320,12 @@ app.use((err: any, req: any, res: any, next: any) => {
   }
   next(err);
 });
+
+export { app, startServer };
+
+if (process.env.VAULT_NO_AUTOSTART !== "1") {
+  startServer();
+}
 
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {
@@ -4924,6 +5423,4 @@ async function startServer() {
     } catch (_e) {}
   }
 }
-
-startServer();
 

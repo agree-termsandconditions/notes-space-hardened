@@ -1,41 +1,43 @@
 import React, { useState, useEffect } from 'react';
 import { AllowedExt } from '../types';
-import { ShieldCheck, Lock, Plus, ToggleLeft, ToggleRight, Trash2, CheckCircle2, RefreshCw } from 'lucide-react';
+import { ShieldCheck, Lock, Plus, ToggleLeft, ToggleRight, Trash2, CheckCircle2, RefreshCw, AlertCircle } from 'lucide-react';
 import { apiFetch } from '../utils/apiFetch';
+import { DANGEROUS_UPLOAD_EXTENSIONS } from '../utils/pinValidation';
 
 const DEFAULT_ALLOWED_EXTENSIONS: AllowedExt[] = [
   { id: 1, extension: 'csv', category: 'Spreadsheet', mime_type: 'text/csv', is_allowed: true },
   { id: 2, extension: 'doc', category: 'Document', mime_type: 'application/msword', is_allowed: true },
   { id: 3, extension: 'docx', category: 'Document', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', is_allowed: true },
-  { id: 4, extension: 'enc', category: 'Encrypted', mime_type: 'application/octet-stream', is_allowed: true },
+  { id: 4, extension: 'enc', category: 'Encrypted', mime_type: 'application/octet-stream', is_allowed: false },
   { id: 5, extension: 'jpeg', category: 'Image', mime_type: 'image/jpeg', is_allowed: true },
   { id: 6, extension: 'jpg', category: 'Image', mime_type: 'image/jpeg', is_allowed: true },
-  { id: 7, extension: 'mp3', category: 'Audio', mime_type: 'audio/mpeg', is_allowed: true },
-  { id: 8, extension: 'mp4', category: 'Video', mime_type: 'video/mp4', is_allowed: true },
-  { id: 9, extension: 'pdf', category: 'Document', mime_type: 'application/pdf', is_allowed: true },
-  { id: 10, extension: 'pem', category: 'Key', mime_type: 'application/x-pem-file', is_allowed: true },
-  { id: 11, extension: 'png', category: 'Image', mime_type: 'image/png', is_allowed: true },
-  { id: 12, extension: 'pptx', category: 'Presentation', mime_type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', is_allowed: true },
-  { id: 13, extension: 'txt', category: 'Document', mime_type: 'text/plain', is_allowed: true },
-  { id: 14, extension: 'wav', category: 'Audio', mime_type: 'audio/wav', is_allowed: true },
-  { id: 15, extension: 'xls', category: 'Spreadsheet', mime_type: 'application/vnd.ms-excel', is_allowed: true },
-  { id: 16, extension: 'xlsx', category: 'Spreadsheet', mime_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', is_allowed: true },
-  { id: 17, extension: 'zip', category: 'Archive', mime_type: 'application/zip', is_allowed: true },
+  { id: 7, extension: 'md', category: 'Document', mime_type: 'text/markdown', is_allowed: true },
+  { id: 8, extension: 'mp3', category: 'Audio', mime_type: 'audio/mpeg', is_allowed: true },
+  { id: 9, extension: 'mp4', category: 'Video', mime_type: 'video/mp4', is_allowed: true },
+  { id: 10, extension: 'pdf', category: 'Document', mime_type: 'application/pdf', is_allowed: true },
+  { id: 11, extension: 'pem', category: 'Key', mime_type: 'application/x-pem-file', is_allowed: false },
+  { id: 12, extension: 'png', category: 'Image', mime_type: 'image/png', is_allowed: true },
+  { id: 13, extension: 'pptx', category: 'Presentation', mime_type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', is_allowed: true },
+  { id: 14, extension: 'txt', category: 'Document', mime_type: 'text/plain', is_allowed: true },
+  { id: 15, extension: 'wav', category: 'Audio', mime_type: 'audio/wav', is_allowed: true },
+  { id: 16, extension: 'xls', category: 'Spreadsheet', mime_type: 'application/vnd.ms-excel', is_allowed: true },
+  { id: 17, extension: 'xlsx', category: 'Spreadsheet', mime_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', is_allowed: true },
+  { id: 18, extension: 'zip', category: 'Archive', mime_type: 'application/zip', is_allowed: true },
 ];
 
 export const SecurityView: React.FC = () => {
   const [extensions, setExtensions] = useState<AllowedExt[]>(DEFAULT_ALLOWED_EXTENSIONS);
   const [newExt, setNewExt] = useState('');
   const [newCat, setNewCat] = useState('Document');
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
 
   useEffect(() => {
     fetchExtensions();
   }, []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+  const showToast = (msg: string, isError = false) => {
+    setToast({ text: msg, isError });
+    setTimeout(() => setToast(null), 4000);
   };
 
   const fetchExtensions = async () => {
@@ -52,7 +54,7 @@ export const SecurityView: React.FC = () => {
   };
 
   const handleToggleExt = async (id: number) => {
-    // Optimistic update
+    const prevList = extensions;
     setExtensions((prev) =>
       prev.map((item) => (item.id === id ? { ...item, is_allowed: !item.is_allowed } : item))
     );
@@ -75,14 +77,23 @@ export const SecurityView: React.FC = () => {
             `.${String(target.extension).toUpperCase()} is now ${target.is_allowed ? 'ALLOWED' : 'BLOCKED'}`
           );
         }
+      } else {
+        setExtensions(prevList);
+        showToast(data.error || 'Extension change rejected by security policy.', true);
       }
-    } catch (_e) {}
+    } catch (_e) {
+      setExtensions(prevList);
+    }
   };
 
   const handleAddExt = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = newExt.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
     if (!cleaned) return;
+    if (DANGEROUS_UPLOAD_EXTENSIONS.has(cleaned)) {
+      showToast(`Security Policy: .${cleaned.toUpperCase()} is permanently blocked (executable/script/active markup).`, true);
+      return;
+    }
     try {
       const res = await apiFetch('/api/extensions/add', {
         method: 'POST',
@@ -98,6 +109,8 @@ export const SecurityView: React.FC = () => {
           fetchExtensions();
         }
         showToast(`Added .${cleaned.toUpperCase()} (${newCat}) to Allowed File Extensions Whitelist`);
+      } else {
+        showToast(data.error || `Failed to whitelist .${cleaned.toUpperCase()}`, true);
       }
     } catch (_e) {}
   };
@@ -130,10 +143,14 @@ export const SecurityView: React.FC = () => {
   return (
     <div className="space-y-6">
       {toast && (
-        <div className="bg-emerald-600 text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between shadow-sm">
+        <div
+          className={`${
+            toast.isError ? 'bg-rose-600' : 'bg-emerald-600'
+          } text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between shadow-sm`}
+        >
           <span className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            {toast}
+            {toast.isError ? <AlertCircle className="w-4 h-4 shrink-0" /> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
+            {toast.text}
           </span>
           <button onClick={() => setToast(null)} className="text-white/80 hover:text-white cursor-pointer">
             ✕
@@ -160,8 +177,8 @@ export const SecurityView: React.FC = () => {
             <p className="text-sm font-extrabold text-blue-600">AES-256-CBC</p>
           </div>
           <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl text-center">
-            <p className="text-[10px] text-slate-500 font-bold uppercase">PBKDF2 Iterations</p>
-            <p className="text-sm font-extrabold text-slate-900">10,000 Sha256</p>
+            <p className="text-[10px] text-slate-500 font-bold uppercase">Auth Key Derivation</p>
+            <p className="text-sm font-extrabold text-slate-900">120,000 SHA-256</p>
           </div>
         </div>
       </div>

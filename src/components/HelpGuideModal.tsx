@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { DepartmentConfig, shortenTag } from '../types';
 import {
   X,
@@ -41,6 +41,15 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   const [activeTab, setActiveTab] = useState<'workflow' | 'shortcuts' | 'security' | 'contact' | 'terms'>('workflow');
   const [copiedEmail, setCopiedEmail] = useState(false);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleCopyEmail = (e: React.MouseEvent) => {
@@ -52,7 +61,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[100] flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[70] flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -71,7 +80,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
         </button>
 
         {/* Header */}
-        <div className="px-6 pt-5 pb-3 border-b border-slate-100 shrink-0">
+        <div className="px-4 sm:px-6 pt-5 pb-3 pr-14 sm:pr-12 border-b border-slate-100 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0">
               <BookOpen className="w-5 h-5" />

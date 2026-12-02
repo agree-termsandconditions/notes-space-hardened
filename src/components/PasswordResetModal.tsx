@@ -118,6 +118,18 @@ export const PasswordResetModal: React.FC<PasswordResetModalProps> = ({
     };
   }, [isOpen, mode, empId]);
 
+  // Close modal with Escape key (unless mandatory re-login lock is active)
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting && mode !== 'relogin_required') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isSubmitting, mode, onClose]);
+
   if (!isOpen) return null;
 
   // Live Institutional Password Policy Checks

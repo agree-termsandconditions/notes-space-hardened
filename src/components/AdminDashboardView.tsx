@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { VaultFile, SiteTheme } from '../types';
+import { VaultFile, SiteTheme, NoteReport } from '../types';
 import { STARTER_THEME_TEMPLATE } from '../theme/defaultTheme';
 import { SecurityView } from './SecurityView';
 import { TeamView } from './TeamView';
 import { ActivityView } from './ActivityView';
 import { ProtectedShieldLockIcon, PublicGlobeCheckIcon } from './RepositoryCard';
 import { apiFetch } from '../utils/apiFetch';
+import { formatRetentionBadge } from '../utils/noteUtils';
+import { sanitizeSvgMarkup, sanitizeCssColorValue } from '../utils/svgSanitizer';
 import {
   ShieldCheck,
   HardDrive,
@@ -36,6 +38,7 @@ import {
   Check,
   AlertCircle,
   Layers,
+  Flag,
 } from 'lucide-react';
 
 interface AdminDashboardViewProps {
@@ -133,8 +136,8 @@ interface LiveTelemetry {
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   files,
   initialSection = 'overview',
-  isMasterAdmin = true,
-  currentUser = 'Akish',
+  isMasterAdmin = false,
+  currentUser = 'Admin',
   onSelectFile,
   onRefreshFiles,
   onBackToRepository,
@@ -151,6 +154,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [purgingIds, setPurgingIds] = useState<Set<number>>(new Set());
   const [purgedIds, setPurgedIds] = useState<Set<number>>(new Set());
   const [adminFiles, setAdminFiles] = useState<VaultFile[]>(files);
+  const [reportedNotes, setReportedNotes] = useState<NoteReport[]>([]);
+  const [lastGeneratedPinNotice, setLastGeneratedPinNotice] = useState<{ fileName: string; pin: string } | null>(null);
 
   // Dynamic Site Themes & Seasonal Overlays State
   const [themesList, setThemesList] = useState<SiteTheme[]>([]);
@@ -295,9 +300,43 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   };
 
+  const fetchReports = async () => {
+    try {
+      const res = await apiFetch('/api/admin/reports');
+      const data = await res.json();
+      if (data.success && Array.isArray(data.reports)) {
+        setReportedNotes(data.reports);
+      }
+    } catch {}
+  };
+
+  const handleResolveReport = async (id: number, action: 'resolve' | 'dismiss', purgeFile: boolean) => {
+    try {
+      const res = await apiFetch('/api/admin/reports/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, action, purge_file: purgeFile }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (Array.isArray(data.reports)) setReportedNotes(data.reports);
+        else fetchReports();
+        if (purgeFile) {
+          fetchAdminFiles();
+          onRefreshFiles();
+        }
+        showToast(purgeFile ? 'Report resolved & study note moved to trash.' : `Report marked as ${action}.`);
+      } else {
+        showToast(data.error || 'Could not update report.');
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     fetchAdminFiles();
+    fetchReports();
   }, [files]);
+
   const [clientHwInfo, setClientHwInfo] = useState<{
     gpuModel: string;
     gpuVendor: string;
@@ -314,6 +353,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }, [initialSection]);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowAddThemeModal(false);
+        setPreviewTheme(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
     fetchStorageStats();
     // Clean up local purged IDs once refreshed file list arrives
     if (purgedIds.size > 0) {
@@ -328,170 +378,26 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   }, [files]);
 
-  // Auto-detect real hardware components from browser + host OS and update every 1 second
+  // Poll host-server telemetry ONLY when viewing Server Health
   useEffect(() => {
+    if (activeSection !== 'server_health') return;
     let mounted = true;
-
-    const parseAngleRenderer = (rawRenderer: string, rawVendor: string): { model: string; vendor: string; driver: string } => {
-      const cleanR = (rawRenderer || '').trim();
-      const cleanV = (rawVendor || '').trim();
-      if (!cleanR) {
-        return { model: 'WebGL Hardware Accelerator', vendor: cleanV || 'System GPU', driver: 'WebGL 2.0' };
-      }
-
-      // Extract inner GPU name from ANGLE (Vendor, GPU Name (0x...), Direct3D11/OpenGL/Metal/Vulkan...)
-      const angleFull = cleanR.match(/^ANGLE\s*\(([^,]+),\s*([^,]+?)(?:,\s*(.*))?\)$/i);
-      if (angleFull) {
-        const vendorPart = angleFull[1].trim();
-        const rawDevice = angleFull[2]
-          .replace(/\s*\(0x[0-9a-fA-F]+\)/g, '')
-          .replace(/\s+Direct3D\d*.*$/i, '')
-          .replace(/\s+vs_\d+_\d+.*$/i, '')
-          .trim();
-        const apiDriverPart = (angleFull[3] || '').trim() || 'ANGLE WebGL 2.0';
-        return {
-          model: rawDevice || cleanR,
-          vendor: vendorPart || cleanV || 'GPU Vendor',
-          driver: apiDriverPart,
-        };
-      }
-
-      return {
-        model: cleanR.replace(/\s*\(0x[0-9a-fA-F]+\)/g, '').trim(),
-        vendor: cleanV || 'Hardware Vendor',
-        driver: 'WebGL 2.0 / Native',
-      };
-    };
-
-    const detectBrowserHardware = async () => {
-      const cores =
-        typeof navigator !== 'undefined' && navigator.hardwareConcurrency
-          ? navigator.hardwareConcurrency
-          : 4;
-      const ramGb =
-        typeof navigator !== 'undefined' && (navigator as any).deviceMemory
-          ? Number((navigator as any).deviceMemory)
-          : 8;
-
-      let gpuModel = '';
-      let gpuVendor = '';
-      let gpuDriver = 'WebGL 2.0';
-
-      try {
-        const canvas = document.createElement('canvas');
-        const gl = (canvas.getContext('webgl2') ||
-          canvas.getContext('webgl') ||
-          canvas.getContext('experimental-webgl')) as WebGLRenderingContext | null;
-        if (gl) {
-          const glVersion = String(gl.getParameter(gl.VERSION) || 'WebGL 2.0');
-          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-          const unmaskedRenderer = dbg
-            ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
-            : String(gl.getParameter(gl.RENDERER) || '');
-          const unmaskedVendor = dbg
-            ? String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || '')
-            : String(gl.getParameter(gl.VENDOR) || '');
-          const parsed = parseAngleRenderer(unmaskedRenderer, unmaskedVendor);
-          gpuModel = parsed.model;
-          gpuVendor = parsed.vendor;
-          gpuDriver = parsed.driver || glVersion;
-        }
-      } catch (_e) {}
-
-      let arch = '';
-      let bitness = '64';
-      let platformName = typeof navigator !== 'undefined' ? navigator.platform || '' : '';
-      let modelHint = '';
-
-      try {
-        const uaData = (navigator as any)?.userAgentData;
-        if (uaData) {
-          platformName = uaData.platform || platformName;
-          if (typeof uaData.getHighEntropyValues === 'function') {
-            const hev = await uaData.getHighEntropyValues([
-              'architecture',
-              'bitness',
-              'model',
-              'platform',
-              'platformVersion',
-            ]);
-            arch = hev.architecture || arch;
-            bitness = hev.bitness || bitness;
-            platformName = hev.platform || platformName;
-            modelHint = hev.model || '';
-          }
-        }
-      } catch (_e) {}
-
-      // Derive CPU vendor hint from GPU vendor or architecture if not exposed by browser
-      let cpuVendorHint = '';
-      if (/apple/i.test(gpuModel) || /apple/i.test(gpuVendor)) {
-        cpuVendorHint = gpuModel.includes('Apple') ? `${gpuModel.split(' GPU')[0]} SoC` : 'Apple Silicon';
-      } else if (/intel/i.test(gpuVendor) || /intel/i.test(gpuModel)) {
-        cpuVendorHint = 'Intel x86_64 Processor';
-      } else if (/amd|radeon/i.test(gpuVendor) || /amd|radeon/i.test(gpuModel)) {
-        cpuVendorHint = 'AMD Ryzen / x86_64 Processor';
-      }
-
-      const archLabel = arch ? `${arch.toUpperCase()} (${bitness}-bit)` : '64-bit';
-      const cpuSummary = modelHint
-        ? `${modelHint} (${cores} Logical Cores)`
-        : cpuVendorHint
-        ? `${cpuVendorHint} (${cores} Logical Cores • ${archLabel})`
-        : '';
-
-      let storageQuotaFormatted = '';
-      try {
-        if (navigator.storage && typeof navigator.storage.estimate === 'function') {
-          const est = await navigator.storage.estimate();
-          if (est && est.quota) {
-            const usedMb = ((est.usage || 0) / (1024 * 1024)).toFixed(1);
-            const quotaGb = (est.quota / (1024 * 1024 * 1024)).toFixed(1);
-            storageQuotaFormatted = `${usedMb} MB used / ${quotaGb} GB quota`;
-          }
-        }
-      } catch (_e) {}
-
-      return {
-        gpuModel,
-        gpuVendor,
-        gpuDriver,
-        cpuSummary,
-        cores,
-        ramGb,
-        platform: `${platformName} ${archLabel}`.trim(),
-        storageQuotaFormatted,
-      };
-    };
-
-    let cachedClientHw: Awaited<ReturnType<typeof detectBrowserHardware>> | null = null;
 
     const fetchTelemetry = async () => {
       try {
-        if (!cachedClientHw) {
-          cachedClientHw = await detectBrowserHardware();
-          if (mounted) setClientHwInfo(cachedClientHw);
+        if (!clientHwInfo && mounted && typeof navigator !== 'undefined') {
+          setClientHwInfo({
+            gpuModel: '',
+            gpuVendor: 'Host Server',
+            gpuDriver: 'Native Host',
+            cpuSummary: '',
+            cores: navigator.hardwareConcurrency || 4,
+            ramGb: Number((navigator as any).deviceMemory || 8),
+            platform: navigator.platform || 'Client',
+            storageQuotaFormatted: 'Active',
+          });
         }
-
-        const params = new URLSearchParams({
-          t: String(Date.now()),
-          clientCores: String(cachedClientHw.cores || 0),
-          clientRamGb: String(cachedClientHw.ramGb || 0),
-        });
-        if (cachedClientHw.gpuModel) {
-          params.set('clientGpu', cachedClientHw.gpuModel);
-        }
-        if (cachedClientHw.gpuVendor) {
-          params.set('clientGpuVendor', cachedClientHw.gpuVendor);
-        }
-        if (cachedClientHw.gpuDriver) {
-          params.set('clientGpuDriver', cachedClientHw.gpuDriver);
-        }
-        if (cachedClientHw.cpuSummary) {
-          params.set('clientCpu', cachedClientHw.cpuSummary);
-        }
-
-        const res = await apiFetch(`/api/admin/telemetry?${params.toString()}`);
+        const res = await apiFetch(`/api/admin/telemetry?t=${Date.now()}`);
         const data = await res.json();
         if (mounted && data.success && data.telemetry) {
           setTelemetry(data.telemetry);
@@ -509,7 +415,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       mounted = false;
       clearInterval(intervalId);
     };
-  }, []);
+  }, [activeSection]);
 
   const fetchStorageStats = async () => {
     try {
@@ -521,7 +427,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   const showToast = (msg: string) => {
     setStatusToast(msg);
-    setTimeout(() => setStatusToast(null), 3000);
+    setTimeout(() => setStatusToast(null), 3500);
   };
 
   const handleAdminFileAction = async (fileId: number, action: 'extend_ttl' | 'toggle_protection' | 'force_purge' | 'restore') => {
@@ -530,20 +436,25 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
 
     try {
-      const token = localStorage.getItem('vault_session_token');
       const res = await apiFetch('/api/admin/file-action', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ file_id: fileId, action, token }),
+        body: JSON.stringify({ file_id: fileId, action }),
       });
       const data = await res.json();
       if (data.success) {
         if (action === 'force_purge') {
           setPurgedIds((prev) => new Set(prev).add(fileId));
         }
-        showToast(data.message || 'Action completed');
+        if (data.generatedPin) {
+          const targetName = data.file?.original_name || `File #${fileId}`;
+          setLastGeneratedPinNotice({ fileName: targetName, pin: data.generatedPin });
+          showToast(`Protected "${targetName}" with random Access PIN: ${data.generatedPin}`);
+        } else {
+          showToast(data.message || 'Action completed');
+        }
         fetchAdminFiles();
         onRefreshFiles();
       } else {
@@ -568,16 +479,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     if (isNaN(deletedTime)) return 48;
     const diff = (48 * 3600 * 1000) - (Date.now() - deletedTime);
     return Math.max(0, Math.ceil(diff / (1000 * 60 * 60)));
-  };
-
-  const calculateHoursLeft = (file: VaultFile): number => {
-    if (file.expires_at) {
-      const remaining = Math.round((new Date(file.expires_at).getTime() - Date.now()) / (1000 * 60 * 60));
-      if (remaining > 0) return remaining;
-    }
-    const demoHours = [47, 42, 36, 24, 19, 45, 31, 28, 12, 8];
-    const seed = typeof file.id === 'number' ? file.id : (file.original_name.charCodeAt(0) || 7);
-    return demoHours[Math.abs(seed) % demoHours.length];
   };
 
   const activeAdminFiles = adminFiles.filter(
@@ -631,7 +532,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
       {/* Left Sidebar (256px / w-64, strict 240px–260px design spec) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-slate-200/90 flex flex-col justify-between transition-transform duration-200 ease-in-out lg:static lg:translate-x-0 shrink-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-slate-200/90 flex flex-col justify-between pt-11 lg:pt-0 transition-transform duration-200 ease-in-out lg:static lg:translate-x-0 shrink-0 ${
           sidebarOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         }`}
       >
@@ -835,22 +736,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
       {/* Main Content Column */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Sticky Top Header (64px / h-16) */}
-        <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-6 sm:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
+        {/* Sticky Top Header (below global App navbar cleanly) */}
+        <header className="sticky top-9.5 sm:top-10 lg:top-10.5 z-30 h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-3 sm:px-8 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden w-11 h-11 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 cursor-pointer flex items-center justify-center shrink-0"
+              className="lg:hidden w-10 h-10 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 cursor-pointer flex items-center justify-center shrink-0"
               aria-label="Open sidebar navigation"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div>
-              <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                <span>Console</span>
-                <span>/</span>
-                <span className="text-blue-600 font-extrabold">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
+                <span className="shrink-0">Console</span>
+                <span className="shrink-0">/</span>
+                <span className="text-blue-600 font-extrabold truncate">
                   {activeSection === 'overview' && 'File & Purge Governance'}
                   {activeSection === 'security' && 'Extension Whitelist & Cipher'}
                   {activeSection === 'team' && 'Team & Role Permissions'}
@@ -959,15 +860,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center gap-2.5">
-                <div className="relative">
+              <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
+                <div className="relative flex-1 sm:flex-initial min-w-0">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={searchFilter}
                     onChange={(e) => setSearchFilter(e.target.value)}
                     placeholder="Filter files, dept, uploader..."
-                    className="h-10 pl-9 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500 w-64 transition"
+                    className="h-10 pl-9 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500 w-full sm:w-64 transition"
                   />
                 </div>
                 <button
@@ -995,8 +896,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredAdminFiles.map((file) => {
-                    const hoursLeft = calculateHoursLeft(file);
                     const retentionHours = calculateRetentionHoursLeft(file);
+                    const retentionBadge = formatRetentionBadge(file);
                     const isPurging = purgingIds.has(file.id);
                     const isSoftDeleted = Boolean(file.is_deleted);
 
@@ -1085,7 +986,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             <div className="flex items-center gap-2">
                               <span className="inline-flex items-center gap-1 font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md text-[10.5px] tabular-nums">
                                 <Clock className="w-3 h-3 text-slate-500" />
-                                {hoursLeft}h left
+                                {retentionBadge}
                               </span>
                               <button
                                 type="button"
@@ -1095,9 +996,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                                   handleAdminFileAction(file.id, 'extend_ttl');
                                 }}
                                 className="text-[10px] font-bold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded border border-blue-200 transition cursor-pointer"
-                                title="Reset countdown to full 48 hours"
+                                title="Reset countdown"
                               >
-                                +48h Reset
+                                Reset Timer
                               </button>
                             </div>
                           )}
@@ -1182,6 +1083,94 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </table>
             </div>
           </div>
+
+          {lastGeneratedPinNotice && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-center justify-between gap-3">
+              <div className="text-xs text-amber-950">
+                <strong>New Protection PIN Assigned:</strong>{' '}
+                <span>{lastGeneratedPinNotice.fileName}</span> is now locked with PIN{' '}
+                <code className="font-mono font-extrabold bg-white px-2 py-0.5 rounded border border-amber-300 text-blue-700">
+                  {lastGeneratedPinNotice.pin}
+                </code>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLastGeneratedPinNotice(null)}
+                className="text-xs font-bold text-amber-800 hover:text-amber-950 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Student & Staff Reported Notes Moderation Queue */}
+          <div className="bg-white border border-slate-200/90 rounded-xl shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <div className="flex items-center gap-2">
+                <Flag className="w-4 h-4 text-rose-600" />
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                  Reported Notes Moderation Queue ({reportedNotes.filter((r) => r.status === 'pending').length} Pending)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={fetchReports}
+                className="text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+              >
+                Refresh Queue
+              </button>
+            </div>
+            {reportedNotes.length === 0 ? (
+              <p className="p-5 text-xs text-slate-500">No study notes have been flagged by students or faculty.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {reportedNotes.slice(0, 10).map((rep) => (
+                  <div key={rep.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-slate-900 truncate">{rep.file_name}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                            rep.status === 'pending'
+                              ? 'bg-amber-100 text-amber-800'
+                              : rep.status === 'reviewed'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {rep.status}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 font-medium">
+                        Reason: <strong>{rep.reason}</strong>
+                      </p>
+                      <p className="text-[10.5px] text-slate-400">
+                        Reported by {rep.reported_by} • {new Date(rep.created_at).toLocaleString()}
+                      </p>
+                    </div>
+                    {rep.status === 'pending' && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleResolveReport(rep.id, 'resolve', true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] cursor-pointer"
+                        >
+                          Remove Note
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleResolveReport(rep.id, 'dismiss', false)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-[11px] cursor-pointer"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1192,7 +1181,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {activeSection === 'team' && <TeamView isMasterAdmin={isMasterAdmin} />}
 
       {/* SECTION 4: SECURITY AUDIT LOGS */}
-      {activeSection === 'activity' && <ActivityView />}
+      {activeSection === 'activity' && <ActivityView isMasterAdmin={isMasterAdmin} />}
 
       {/* SECTION 5: SERVER HEALTH (REAL-TIME 1S AUTO-FETCHED TELEMETRY, PARTITIONS & STORAGE KPIS) */}
       {activeSection === 'server_health' && (
@@ -1516,15 +1505,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full md:w-auto">
+            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 shrink-0 w-full md:w-auto">
               {/* Download Starter Theme Template Button */}
               <button
                 type="button"
                 onClick={handleDownloadTemplate}
-                className="flex-1 md:flex-none h-11 px-4 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer shadow-xs active:scale-95"
+                className="flex-1 md:flex-none min-h-[44px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer shadow-xs active:scale-95 whitespace-nowrap"
                 title="Download clean theme-template.json starter file"
               >
-                <Download className="w-4 h-4 text-amber-300" />
+                <Download className="w-4 h-4 text-amber-300 shrink-0" />
                 <span>Download Theme Template</span>
               </button>
 
@@ -1536,9 +1525,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   setThemeJsonError(null);
                   setShowAddThemeModal(true);
                 }}
-                className="flex-1 md:flex-none h-11 px-4 rounded-xl bg-white hover:bg-blue-50 text-blue-900 text-xs font-extrabold inline-flex items-center justify-center gap-2 transition cursor-pointer shadow-md active:scale-95"
+                className="flex-1 md:flex-none min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-blue-50 text-blue-900 text-xs font-extrabold inline-flex items-center justify-center gap-2 transition cursor-pointer shadow-md active:scale-95 whitespace-nowrap"
               >
-                <Plus className="w-4 h-4 text-blue-700" />
+                <Plus className="w-4 h-4 text-blue-700 shrink-0" />
                 <span>Add Theme</span>
               </button>
             </div>
@@ -1896,8 +1885,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </span>
                   <div
                     style={{
-                      background: previewTheme.navbar.bannerBg || 'linear-gradient(90deg, #064e3b, #991b1b, #064e3b)',
-                      color: previewTheme.navbar.bannerTextColor || '#fff',
+                      background: sanitizeCssColorValue(previewTheme.navbar.bannerBg) || 'linear-gradient(90deg, #064e3b, #991b1b, #064e3b)',
+                      color: sanitizeCssColorValue(previewTheme.navbar.bannerTextColor) || '#fff',
                     }}
                     className="p-3 text-center text-xs font-semibold rounded-xl shadow-xs"
                   >
@@ -1913,7 +1902,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     Zone 2: Navbar Bottom Runner Strip
                   </span>
                   <div className="bg-slate-100 border border-slate-200 rounded-xl p-3 flex items-center justify-center overflow-hidden">
-                    <div dangerouslySetInnerHTML={{ __html: previewTheme.navbar.runnerSvg }} />
+                    <div dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(previewTheme.navbar.runnerSvg) }} />
                   </div>
                 </div>
               )}
@@ -1936,8 +1925,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     <div
                       key={idx}
                       style={{
-                        backgroundColor: skin.bgColor,
-                        borderColor: skin.borderColor || 'transparent',
+                        backgroundColor: sanitizeCssColorValue(skin.bgColor) || '#fffdf5',
+                        borderColor: sanitizeCssColorValue(skin.borderColor) || 'transparent',
                       }}
                       className="border rounded-2xl p-4 shadow-xs relative overflow-hidden flex flex-col justify-between min-h-[170px]"
                     >
@@ -1945,31 +1934,31 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       {skin.decorations?.topLeftSvg && (
                         <div
                           className="absolute top-0 left-0 pointer-events-none select-none z-10"
-                          dangerouslySetInnerHTML={{ __html: skin.decorations.topLeftSvg }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(skin.decorations.topLeftSvg) }}
                         />
                       )}
                       {skin.decorations?.topSvg && (
                         <div
                           className="absolute top-0 inset-x-0 pointer-events-none select-none z-10"
-                          dangerouslySetInnerHTML={{ __html: skin.decorations.topSvg }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(skin.decorations.topSvg) }}
                         />
                       )}
                       {skin.decorations?.bottomLeftSvg && (
                         <div
                           className="absolute bottom-0 left-0 pointer-events-none select-none z-10"
-                          dangerouslySetInnerHTML={{ __html: skin.decorations.bottomLeftSvg }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(skin.decorations.bottomLeftSvg) }}
                         />
                       )}
                       {skin.decorations?.bottomSvg && (
                         <div
                           className="absolute bottom-0 inset-x-0 pointer-events-none select-none z-10"
-                          dangerouslySetInnerHTML={{ __html: skin.decorations.bottomSvg }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(skin.decorations.bottomSvg) }}
                         />
                       )}
                       {skin.decorations?.bottomRightSvg && (
                         <div
                           className="absolute bottom-0 right-0 pointer-events-none select-none z-10"
-                          dangerouslySetInnerHTML={{ __html: skin.decorations.bottomRightSvg }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(skin.decorations.bottomRightSvg) }}
                         />
                       )}
 

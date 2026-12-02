@@ -11,11 +11,31 @@ import { FoxxyChatbot } from './components/FoxxyChatbot';
 import { ShareLinkModal } from './components/ShareLinkModal';
 import { HelpGuideModal } from './components/HelpGuideModal';
 import { SeasonalThemeOverlay } from './components/SeasonalThemeOverlay';
-import { apiFetch } from './utils/apiFetch';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { ReportNoteModal } from './components/ReportNoteModal';
+import { apiFetch, setInMemorySessionToken } from './utils/apiFetch';
 
 const FILES_CACHE_KEY = 'vault_cached_files_v1';
 
 export default function App() {
+  const clearClientSessionStorage = () => {
+    localStorage.removeItem('vault_logged_in');
+    localStorage.removeItem('vault_emp_id');
+    localStorage.removeItem('vault_session_token');
+    localStorage.removeItem('vault_is_admin');
+    localStorage.removeItem('vault_is_master_admin');
+    localStorage.removeItem('vault_is_superuser');
+    localStorage.removeItem('vault_current_user');
+    localStorage.removeItem('vault_user_role');
+    localStorage.removeItem('vault_user_department');
+    localStorage.removeItem('vault_session_expires_at');
+    localStorage.removeItem('vault_active_tab');
+    setInMemorySessionToken(null);
+    try {
+      sessionStorage.removeItem('vault_session_token');
+    } catch {}
+  };
+
   const isStoredSessionActive = (): boolean => {
     const loggedIn = localStorage.getItem('vault_logged_in') === 'true';
     if (!loggedIn) return false;
@@ -28,7 +48,8 @@ export default function App() {
   const [activeTab, setActiveTabState] = useState<string>(() => {
     const saved = localStorage.getItem('vault_active_tab');
     if (saved && ['admin', 'security', 'team', 'activity', 'themes'].includes(saved)) {
-      return isStoredSessionActive() ? saved : 'repository';
+      const canRestoreAdmin = isStoredSessionActive() && localStorage.getItem('vault_is_admin') === 'true';
+      return canRestoreAdmin ? saved : 'repository';
     }
     return saved || 'repository';
   });
@@ -52,28 +73,15 @@ export default function App() {
     });
   };
 
-  // Auth state persisted in localStorage with active session validation
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    return isStoredSessionActive();
-  });
-  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
-    return isStoredSessionActive() && localStorage.getItem('vault_is_admin') === 'true';
-  });
-  const [isMasterAdmin, setIsMasterAdmin] = useState<boolean>(() => {
-    return isStoredSessionActive() && localStorage.getItem('vault_is_master_admin') === 'true';
-  });
-  const [isSuperuser, setIsSuperuser] = useState<boolean>(() => {
-    return isStoredSessionActive() && localStorage.getItem('vault_is_superuser') !== 'false';
-  });
-  const [currentUser, setCurrentUser] = useState<string>(() => {
-    return isStoredSessionActive() ? (localStorage.getItem('vault_current_user') || 'Dr. Meera Nair') : 'Guest';
-  });
-  const [userRole, setUserRole] = useState<string>(() => {
-    return isStoredSessionActive() ? (localStorage.getItem('vault_user_role') || 'Senior Science Teacher (Science)') : 'Standard Guest';
-  });
-  const [userDepartment, setUserDepartment] = useState<string>(() => {
-    return isStoredSessionActive() ? (localStorage.getItem('vault_user_department') || 'Science') : 'Science';
-  });
+  // Auth state hydrated from local metadata then verified cleanly against GET /api/auth/me (HttpOnly cookie)
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => isStoredSessionActive());
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => isStoredSessionActive() && localStorage.getItem('vault_is_admin') === 'true');
+  const [isMasterAdmin, setIsMasterAdmin] = useState<boolean>(() => isStoredSessionActive() && localStorage.getItem('vault_is_master_admin') === 'true');
+  const [isSuperuser, setIsSuperuser] = useState<boolean>(() => isStoredSessionActive() && localStorage.getItem('vault_is_superuser') === 'true');
+  const [currentEmpId, setCurrentEmpId] = useState<string>(() => (isStoredSessionActive() ? (localStorage.getItem('vault_emp_id') || '') : ''));
+  const [currentUser, setCurrentUser] = useState<string>(() => (isStoredSessionActive() ? (localStorage.getItem('vault_current_user') || 'Faculty Member') : 'Guest'));
+  const [userRole, setUserRole] = useState<string>(() => (isStoredSessionActive() ? (localStorage.getItem('vault_user_role') || 'Faculty') : 'Standard Guest'));
+  const [userDepartment, setUserDepartment] = useState<string>(() => (isStoredSessionActive() ? (localStorage.getItem('vault_user_department') || 'Science') : 'Science'));
 
   // 15-Minute Institutional Terminal Session Timeout (Auto-logout)
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(() => {
@@ -86,9 +94,7 @@ export default function App() {
         return expNum;
       }
     }
-    const newExp = Date.now() + 15 * 60 * 1000;
-    localStorage.setItem('vault_session_expires_at', String(newExp));
-    return newExp;
+    return null;
   });
 
   // Low-latency cache-first hydration for instant initial paint (excluding directory items)
@@ -114,6 +120,8 @@ export default function App() {
   const [showUploadWizard, setShowUploadWizard] = useState(false);
   const [showShareLinkModal, setShowShareLinkModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
+  const [reportingFile, setReportingFile] = useState<VaultFile | null>(null);
   const [showSessionExpiredModal, setShowSessionExpiredModal] = useState(false);
   const [activeTheme, setActiveTheme] = useState<SiteTheme | null>(null);
 
@@ -135,6 +143,59 @@ export default function App() {
   };
 
   useEffect(() => {
+    const verifyServerSession = async () => {
+      try {
+        localStorage.removeItem('vault_session_token');
+        const res = await apiFetch('/api/auth/me');
+        const data = await res.json();
+        if (data.authenticated && data.user) {
+          const u = data.user;
+          const masterFlag = Boolean(u.isMasterAdmin);
+          const adminFlag = Boolean(u.isAdmin || masterFlag);
+          const superFlag = Boolean(u.isSuperuser || adminFlag);
+          setIsLoggedIn(true);
+          setIsAdmin(adminFlag);
+          setIsMasterAdmin(masterFlag);
+          setIsSuperuser(superFlag);
+          setCurrentEmpId(u.empId || u.username || '');
+          setCurrentUser(u.fullName || 'Faculty Member');
+          setUserRole(u.role || 'Faculty');
+          setUserDepartment(u.department || 'Science');
+          const exp = data.expiresAt || Date.now() + 15 * 60 * 1000;
+          setSessionExpiresAt(exp);
+          localStorage.setItem('vault_logged_in', 'true');
+          localStorage.setItem('vault_emp_id', u.empId || u.username || '');
+          localStorage.setItem('vault_is_admin', adminFlag ? 'true' : 'false');
+          localStorage.setItem('vault_is_master_admin', masterFlag ? 'true' : 'false');
+          localStorage.setItem('vault_is_superuser', superFlag ? 'true' : 'false');
+          localStorage.setItem('vault_current_user', u.fullName || 'Faculty Member');
+          localStorage.setItem('vault_user_role', u.role || 'Faculty');
+          localStorage.setItem('vault_user_department', u.department || 'Science');
+          localStorage.setItem('vault_session_expires_at', String(exp));
+          if (!adminFlag && ['admin', 'security', 'team', 'activity', 'themes'].includes(activeTab)) {
+            setActiveTab('repository');
+          }
+        } else {
+          setIsLoggedIn(false);
+          setIsAdmin(false);
+          setIsMasterAdmin(false);
+          setIsSuperuser(false);
+          setCurrentEmpId('');
+          setCurrentUser('Guest');
+          setUserRole('Standard Guest');
+          setUserDepartment('Science');
+          setSessionExpiresAt(null);
+          clearClientSessionStorage();
+          if (['admin', 'security', 'team', 'activity', 'themes'].includes(activeTab)) {
+            setActiveTab('repository');
+          }
+        }
+      } catch {
+        // Offline/network issue keeps cached display safely without elevating privileges
+      }
+    };
+
+    verifyServerSession();
     fetchVaultFiles();
     fetchDepartments();
     fetchSiteThemes();
@@ -207,6 +268,7 @@ export default function App() {
   };
 
   const handleLoginSuccess = (userData: {
+    empId?: string;
     username: string;
     fullName: string;
     role: string;
@@ -215,45 +277,66 @@ export default function App() {
     isAdmin: boolean;
     isMasterAdmin?: boolean;
     token?: string;
+    expiresAt?: number;
   }) => {
     const masterFlag = Boolean(userData.isMasterAdmin);
-    const expTime = Date.now() + 15 * 60 * 1000;
+    const adminFlag = Boolean(userData.isAdmin || masterFlag);
+    const superFlag = Boolean(userData.isSuperuser || adminFlag);
+    const expTime = userData.expiresAt || Date.now() + 15 * 60 * 1000;
 
     setIsLoggedIn(true);
-    setIsAdmin(userData.isAdmin || masterFlag);
+    setIsAdmin(adminFlag);
     setIsMasterAdmin(masterFlag);
-    setIsSuperuser(userData.isSuperuser || userData.isAdmin || masterFlag);
+    setIsSuperuser(superFlag);
+    setCurrentEmpId(userData.empId || userData.username);
     setCurrentUser(userData.fullName);
     setUserRole(userData.role);
     setUserDepartment(userData.department || 'Science');
     setSessionExpiresAt(expTime);
 
     localStorage.setItem('vault_logged_in', 'true');
-    localStorage.setItem('vault_emp_id', userData.username);
+    localStorage.setItem('vault_emp_id', userData.empId || userData.username);
     if (userData.token) {
-      localStorage.setItem('vault_session_token', userData.token);
+      setInMemorySessionToken(userData.token);
       try {
-        const isSecure = window.location.protocol === 'https:';
-        document.cookie = `vault_session_token=${encodeURIComponent(userData.token)}; path=/; max-age=86400; ${isSecure ? 'SameSite=None; Secure' : 'SameSite=Lax'}`;
+        sessionStorage.setItem('vault_session_token', userData.token);
       } catch {}
     }
-    localStorage.setItem('vault_is_admin', userData.isAdmin || masterFlag ? 'true' : 'false');
+    localStorage.setItem('vault_is_admin', adminFlag ? 'true' : 'false');
     localStorage.setItem('vault_is_master_admin', masterFlag ? 'true' : 'false');
-    localStorage.setItem('vault_is_superuser', userData.isSuperuser || userData.isAdmin || masterFlag ? 'true' : 'false');
+    localStorage.setItem('vault_is_superuser', superFlag ? 'true' : 'false');
     localStorage.setItem('vault_current_user', userData.fullName);
     localStorage.setItem('vault_user_role', userData.role);
     localStorage.setItem('vault_user_department', userData.department || 'Science');
     localStorage.setItem('vault_session_expires_at', String(expTime));
   };
 
-  const handleLogout = (keepLoginModalOpen = false) => {
-    const token = localStorage.getItem('vault_session_token');
+  const handleRefreshSession = async () => {
+    try {
+      const res = await apiFetch('/api/auth/refresh', { method: 'POST' });
+      const data = await res.json();
+      if (data.success && data.expiresAt) {
+        if (data.token) {
+          setInMemorySessionToken(data.token);
+          try {
+            sessionStorage.setItem('vault_session_token', data.token);
+          } catch {}
+        }
+        setSessionExpiresAt(data.expiresAt);
+        localStorage.setItem('vault_session_expires_at', String(data.expiresAt));
+      } else if (res.status === 401) {
+        handleLogout(false);
+        setShowSessionExpiredModal(true);
+      }
+    } catch {}
+  };
 
-    // Clear state & session keys synchronously first to prevent any race condition on subsequent sign-ins
+  const handleLogout = (keepLoginModalOpen = false) => {
     setIsLoggedIn(false);
     setIsAdmin(false);
     setIsMasterAdmin(false);
     setIsSuperuser(false);
+    setCurrentEmpId('');
     setCurrentUser('Guest');
     setUserRole('Standard Guest');
     setUserDepartment('Science');
@@ -261,38 +344,16 @@ export default function App() {
     setSessionExpiresAt(null);
     setSelectedFile(null);
     setShowUploadWizard(false);
+    setShowChangePasswordModal(false);
     if (!keepLoginModalOpen) {
       setShowLoginModal(false);
     }
 
-    localStorage.removeItem('vault_logged_in');
-    localStorage.removeItem('vault_emp_id');
-    localStorage.removeItem('vault_session_token');
-    localStorage.removeItem('vault_is_admin');
-    localStorage.removeItem('vault_is_master_admin');
-    localStorage.removeItem('vault_is_superuser');
-    localStorage.removeItem('vault_current_user');
-    localStorage.removeItem('vault_user_role');
-    localStorage.removeItem('vault_user_department');
-    localStorage.removeItem('vault_session_expires_at');
-    localStorage.removeItem('vault_active_tab');
-    try {
-      sessionStorage.clear();
-      const isSecure = window.location.protocol === 'https:';
-      document.cookie = `vault_session_token=; path=/; max-age=0; ${isSecure ? 'SameSite=None; Secure' : 'SameSite=Lax'}`;
-    } catch {}
+    clearClientSessionStorage();
 
-    if (token) {
-      void fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-          'X-Session-Token': token,
-        },
-        body: JSON.stringify({ token }),
-      }).catch(() => {});
-    }
+    void apiFetch('/api/auth/logout', {
+      method: 'POST',
+    }).catch(() => {});
   };
 
   // Institutional Terminal Security: In-browser session timeout after 15 minutes
@@ -307,28 +368,22 @@ export default function App() {
         setIsAdmin(false);
         setIsMasterAdmin(false);
         setIsSuperuser(false);
+        setCurrentEmpId('');
         setCurrentUser('Guest');
         setUserRole('Standard Guest');
         setUserDepartment('Science');
+        setActiveTab('repository');
         setSessionExpiresAt(null);
-
-        localStorage.removeItem('vault_logged_in');
-        localStorage.removeItem('vault_session_token');
-        localStorage.removeItem('vault_is_admin');
-        localStorage.removeItem('vault_is_master_admin');
-        localStorage.removeItem('vault_is_superuser');
-        localStorage.removeItem('vault_current_user');
-        localStorage.removeItem('vault_user_role');
-        localStorage.removeItem('vault_user_department');
-        localStorage.removeItem('vault_session_expires_at');
-        localStorage.removeItem('vault_active_tab');
-
+        clearClientSessionStorage();
         setShowSessionExpiredModal(true);
       }
     }, 1000);
 
     return () => clearInterval(interval);
   }, [isLoggedIn, sessionExpiresAt]);
+
+  const isAdminRouteRequested = ['admin', 'security', 'team', 'activity', 'themes'].includes(activeTab);
+  const canRenderAdminView = Boolean(isLoggedIn && isAdmin && isAdminRouteRequested);
 
   return (
     <div
@@ -364,11 +419,13 @@ export default function App() {
           fetchDepartments();
           setShowHelpModal(true);
         }}
+        onOpenChangePassword={() => setShowChangePasswordModal(true)}
+        onRefreshSession={handleRefreshSession}
       />
 
       {/* Main Body Canvas */}
-      <div className={`w-full flex-1 flex flex-col ${['admin', 'security', 'team', 'activity', 'themes'].includes(activeTab) ? 'p-0' : 'px-2.5 sm:px-3.5 lg:px-8 py-2 sm:py-3 lg:py-4'}`}>
-        {(activeTab === 'repository' || activeTab === 'dashboard') && (
+      <div className={`w-full flex-1 flex flex-col ${canRenderAdminView ? 'p-0' : 'px-2.5 sm:px-3.5 lg:px-8 py-2 sm:py-3 lg:py-4'}`}>
+        {!canRenderAdminView && (
           <RepositoryCard
             files={files}
             activeTheme={activeTheme}
@@ -383,10 +440,15 @@ export default function App() {
               }
             }}
             isAdmin={isAdmin}
+            isLoggedIn={isLoggedIn}
+            currentEmpId={currentEmpId}
+            currentUser={currentUser}
+            isSuperuser={isSuperuser}
+            departments={departments}
           />
         )}
 
-        {(activeTab === 'admin' || activeTab === 'security' || activeTab === 'team' || activeTab === 'activity' || activeTab === 'themes') && (
+        {canRenderAdminView && (
           <AdminDashboardView
             files={files}
             isMasterAdmin={isMasterAdmin}
@@ -411,7 +473,7 @@ export default function App() {
       </div>
 
       {/* ================= COMPACT MODERN FOOTER ================= */}
-      <footer className="w-full py-1 lg:py-2.5 mt-auto bg-white/95 backdrop-blur-md border-t border-slate-200/80 shrink-0 z-10 transition-colors">
+      <footer className="w-full pt-2 pb-16 sm:py-2.5 mt-auto bg-white/95 backdrop-blur-md border-t border-slate-200/80 shrink-0 z-10 transition-colors">
         <div className="max-w-[1440px] mx-auto w-full px-3.5 sm:px-5 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-0.5 sm:gap-2 text-center sm:text-left text-[9.5px] lg:text-[11px]">
           <div className="text-slate-600 font-medium">
             <span>
@@ -420,10 +482,24 @@ export default function App() {
             </span>
           </div>
           <div className="text-slate-500 font-medium">
-            AES-256 Encrypted Study Notes • 48h Auto-Purge Repository
+            AES-256 Encrypted Study Notes • Configurable Retention &amp; Term Pinning
           </div>
         </div>
       </footer>
+
+      {/* Change Password / Quick PIN Modal */}
+      <ChangePasswordModal
+        isOpen={showChangePasswordModal}
+        onClose={() => setShowChangePasswordModal(false)}
+        empId={currentEmpId}
+        currentUser={currentUser}
+        onSuccess={({ expiresAt }) => {
+          if (expiresAt) {
+            setSessionExpiresAt(expiresAt);
+            localStorage.setItem('vault_session_expires_at', String(expiresAt));
+          }
+        }}
+      />
 
       {/* Help & User Guide Modal */}
       <HelpGuideModal
@@ -498,10 +574,16 @@ export default function App() {
           file={selectedFile}
           initialAction={modalAction}
           isAdmin={isAdmin}
+          isLoggedIn={isLoggedIn}
+          currentEmpId={currentEmpId}
           onClose={() => setSelectedFile(null)}
           onRefreshRepository={fetchVaultFiles}
+          onReportNote={(f) => setReportingFile(f)}
         />
       )}
+
+      {/* Note Report Modal triggered from FileModal */}
+      <ReportNoteModal file={reportingFile} onClose={() => setReportingFile(null)} />
 
       {/* Share Web Link Modal */}
       <ShareLinkModal

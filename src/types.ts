@@ -23,11 +23,23 @@ export interface VaultFile {
   deleted_at?: string;
   deleted_by?: 'user' | 'admin' | string;
   expires_at: string;
+  ttl_hours?: number;
+  is_pinned?: boolean;
   created_at: string;
   is_link?: boolean;
   link_url?: string;
   link_description?: string;
   preview_text?: string;
+}
+
+export interface NoteReport {
+  id: number;
+  file_id: number;
+  file_name: string;
+  reported_by: string;
+  reason: string;
+  status: 'pending' | 'reviewed' | 'dismissed';
+  created_at: string;
 }
 
 export interface DepartmentConfig {

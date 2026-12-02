@@ -93,12 +93,26 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
   useEffect(() => {
     fetchEmployees();
     fetchDepartments();
-    fetchResetRequests();
+    if (isMasterAdmin) {
+      fetchResetRequests();
+    }
+  }, [isMasterAdmin]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEditUserTarget(null);
+        setShowAddModal(false);
+        setShowBulkModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3500);
+    setTimeout(() => setToastMsg(null), 4000);
   };
 
   const fetchEmployees = async () => {
@@ -110,6 +124,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
   };
 
   const fetchResetRequests = async () => {
+    if (!isMasterAdmin) return;
     try {
       const res = await apiFetch('/api/admin/password-reset-requests');
       const data = await res.json();
@@ -127,8 +142,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
         body: JSON.stringify({
           emp_id: empIdStr,
           request_id: reqId,
-          is_master_admin: true,
-          issued_by: localStorage.getItem('vault_current_user') || 'Akish (Master Admin)',
+          issued_by: localStorage.getItem('vault_current_user') || 'Master Admin',
         }),
       });
       const data = await res.json();
@@ -142,6 +156,8 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
             : prev
         );
         showToast(data.message || `Issued temporary reset token ${data.reset_token}`);
+      } else {
+        showToast(data.error || 'Failed to trigger reset token.');
       }
     } catch (e) {}
   };
@@ -281,7 +297,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
 
       const data = await res.json();
       if (data.success) {
-        const assignedDefaultPwd = data.default_password || `${empId.trim()}@2027`;
+        const assignedDefaultPwd = data.default_password;
         setShowAddModal(false);
         setEmpId('');
         setFullName('');
@@ -289,8 +305,10 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
         setDesignation('');
         fetchEmployees();
         showToast(
-          `Onboarded ${fullName} (${empId.trim()}) • Default Password: ${assignedDefaultPwd} • Status: 0 (Not Activated until 1st login)`
+          `Onboarded ${fullName} (${empId.trim()}) • One-Time Password: ${assignedDefaultPwd} • Status: 0 (Change required on 1st login)`
         );
+      } else {
+        showToast(data.error || 'Failed to add employee.');
       }
     } catch (e) {}
   };
@@ -340,6 +358,8 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
             );
           }
         }
+      } else {
+        showToast(data.error || 'Operation not permitted.');
       }
     } catch (_e) {}
   };
@@ -355,6 +375,8 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
       if (data.success) {
         fetchEmployees();
         showToast('Removed faculty member from directory.');
+      } else {
+        showToast(data.error || 'Unable to delete account.');
       }
     } catch (_e) {}
   };
@@ -416,6 +438,8 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
         setEditUserTarget(null);
         setShowInlinePasswordEditor(false);
         setNewPassword('');
+      } else {
+        showToast(data.error || 'Failed to update employee details.');
       }
     } catch (_e) {}
   };
@@ -438,6 +462,8 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
         setNewPassword('');
         setShowInlinePasswordEditor(false);
         fetchEmployees();
+      } else {
+        showToast(data.error || 'Password reset denied.');
       }
     } catch (e) {}
   };
@@ -1112,9 +1138,27 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredEmployees.map((emp) => (
+              {filteredEmployees.map((emp) => {
+                const currentEmpIdLower = (localStorage.getItem('vault_emp_id') || '').toLowerCase();
+                const isSelf = Boolean(currentEmpIdLower && emp.emp_id.toLowerCase() === currentEmpIdLower);
+                const isTargetAdminOrMaster = Boolean(
+                  emp.user_type === 'master_admin' ||
+                    emp.is_master_admin ||
+                    emp.user_type === 'admin' ||
+                    emp.is_admin
+                );
+                const canModifyAccount = !isSelf && (isMasterAdmin || !isTargetAdminOrMaster);
+
+                return (
                 <tr key={emp.id} className="hover:bg-blue-50/30 transition">
-                  <td className="py-3 px-3 font-mono font-bold text-blue-600">{emp.emp_id}</td>
+                  <td className="py-3 px-3 font-mono font-bold text-blue-600">
+                    <span>{emp.emp_id}</span>
+                    {isSelf && (
+                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-extrabold">
+                        YOU
+                      </span>
+                    )}
+                  </td>
                   <td className="py-3 px-3">
                     <div className="font-bold text-slate-900">{emp.full_name}</div>
                     <div className="text-[10px] text-slate-400">
@@ -1126,16 +1170,21 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                   <td className="py-3 px-3 text-center">
                     <button
                       type="button"
+                      disabled={!canModifyAccount}
                       onClick={() => handleToggleEmployee(emp.id, 'activated')}
-                      className={`w-7 h-7 rounded-md font-mono font-extrabold text-xs inline-flex items-center justify-center shadow-2xs border transition cursor-pointer ${
+                      className={`w-7 h-7 rounded-md font-mono font-extrabold text-xs inline-flex items-center justify-center shadow-2xs border transition ${
+                        !canModifyAccount ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
                         emp.is_activated
                           ? 'bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600'
                           : 'bg-amber-400 hover:bg-amber-500 text-slate-950 border-amber-500'
                       }`}
                       title={
-                        emp.is_activated
-                          ? 'Activated (1) — Click to toggle to 0 (Require first-login password setup)'
-                          : `Not Activated (0) — Click to toggle to 1 (Activated)`
+                        !canModifyAccount
+                          ? 'Protected account activation state'
+                          : emp.is_activated
+                          ? 'Activated (1) — Click to toggle to 0'
+                          : 'Not Activated (0) — Click to toggle to 1'
                       }
                     >
                       {emp.is_activated ? '1' : '0'}
@@ -1147,7 +1196,8 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                     <select
                       value={emp.department}
                       onChange={(e) => handleChangeEmployeeDept(emp.id, e.target.value)}
-                      className="bg-blue-50/60 hover:bg-blue-100/70 border border-blue-200 text-blue-900 font-bold text-xs rounded-lg px-2.5 py-1 focus:outline-none focus:border-blue-500 cursor-pointer"
+                      disabled={emp.is_master_admin && !isMasterAdmin}
+                      className="bg-blue-50/60 hover:bg-blue-100/70 disabled:opacity-60 border border-blue-200 text-blue-900 font-bold text-xs rounded-lg px-2.5 py-1 focus:outline-none focus:border-blue-500 cursor-pointer"
                       title="Change allocated faculty department"
                     >
                       {departments.map((d) => (
@@ -1164,6 +1214,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                   <td className="py-3 px-3">
                     <select
                       value={emp.user_type}
+                      disabled={!canModifyAccount}
                       onChange={(e) =>
                         handleToggleEmployee(
                           emp.id,
@@ -1171,7 +1222,9 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                           e.target.value as 'regular' | 'superuser' | 'admin' | 'master_admin'
                         )
                       }
-                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold uppercase border transition cursor-pointer focus:outline-none ${
+                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold uppercase border transition focus:outline-none ${
+                        !canModifyAccount ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
                         emp.user_type === 'master_admin'
                           ? 'bg-amber-50 text-amber-800 border-amber-300'
                           : emp.user_type === 'admin'
@@ -1180,12 +1233,16 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                           ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                           : 'bg-slate-100 text-slate-700 border-slate-200'
                       }`}
-                      title="Change User Type / Role (Regular, Superuser, Admin, Master Admin)"
+                      title="Change User Type / Role"
                     >
                       <option value="regular">REGULAR</option>
                       <option value="superuser">SUPERUSER</option>
-                      <option value="admin">ADMIN</option>
-                      <option value="master_admin">MASTER ADMIN</option>
+                      {(isMasterAdmin || emp.user_type === 'admin') && (
+                        <option value="admin">ADMIN</option>
+                      )}
+                      {(isMasterAdmin || emp.user_type === 'master_admin') && (
+                        <option value="master_admin">MASTER ADMIN</option>
+                      )}
                     </select>
                   </td>
 
@@ -1260,7 +1317,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                         <span>Edit</span>
                       </button>
 
-                      {emp.user_type !== 'master_admin' && !emp.is_master_admin && (
+                      {isMasterAdmin && !isSelf && emp.user_type !== 'master_admin' && !emp.is_master_admin && (
                         <button
                           onClick={() => handleDeleteEmployee(emp.id)}
                           className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
@@ -1272,7 +1329,8 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                     </div>
                   </td>
                 </tr>
-              ))}
+              );
+              })}
             </tbody>
           </table>
         </div>
@@ -1280,8 +1338,17 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
 
       {/* 1. User Details Editor Modal (Includes Trigger Reset Token, Make Admin & Set Password Inside) */}
       {editUserTarget && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 relative text-slate-800">
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[60] flex items-center justify-center p-3 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setEditUserTarget(null);
+              setShowInlinePasswordEditor(false);
+              setNewPassword('');
+            }
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-6 shadow-2xl space-y-4 relative text-slate-800">
             <button
               onClick={() => {
                 setEditUserTarget(null);
@@ -1434,6 +1501,10 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                   <label className="text-xs font-bold text-slate-700 block mb-1">Role / User Type</label>
                   <select
                     value={editUserRole}
+                    disabled={
+                      editUserTarget.emp_id.toLowerCase() === (localStorage.getItem('vault_emp_id') || '').toLowerCase() ||
+                      (!isMasterAdmin && (editUserTarget.is_admin || editUserTarget.is_master_admin))
+                    }
                     onChange={(e) => {
                       const nextRole = e.target.value as 'regular' | 'superuser' | 'admin' | 'master_admin';
                       setEditUserRole(nextRole);
@@ -1442,12 +1513,16 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                         setEditUserPrinter(true);
                       }
                     }}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none cursor-pointer"
+                    className="w-full bg-white disabled:opacity-60 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none cursor-pointer"
                   >
                     <option value="regular">Regular User (6-Char PIN Required)</option>
-                    <option value="superuser">Superuser (Public Upload & Printer Enabled)</option>
-                    <option value="admin">Campus Admin (Admin Console Governance)</option>
-                    <option value="master_admin">Master Admin (Full Authority)</option>
+                    <option value="superuser">Superuser (Public Upload &amp; Printer Enabled)</option>
+                    {(isMasterAdmin || editUserRole === 'admin') && (
+                      <option value="admin">Campus Admin (Admin Console Governance)</option>
+                    )}
+                    {(isMasterAdmin || editUserRole === 'master_admin') && (
+                      <option value="master_admin">Master Admin (Full Authority)</option>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -1668,8 +1743,13 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
 
       {/* 3. Single Onboard Employee Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 relative text-slate-800">
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[60] flex items-center justify-center p-3 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAddModal(false);
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md max-h-[92vh] overflow-y-auto p-6 shadow-2xl space-y-4 relative text-slate-800">
             <button
               onClick={() => setShowAddModal(false)}
               className="absolute top-4 right-4 text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100 transition cursor-pointer"
@@ -1761,7 +1841,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                 </select>
               </div>
 
-              {/* Auto-Assigned Default Initial Password Preview */}
+              {/* Auto-Assigned One-Time Password Info */}
               <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="font-extrabold text-amber-950 flex items-center gap-1.5">
@@ -1775,11 +1855,11 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                     </span>
                   </span>
                 </div>
-                <div className="font-mono font-extrabold text-sm text-blue-700 bg-white border border-amber-200 rounded-lg px-2.5 py-1">
-                  {empId.trim() ? `${empId.trim()}@2027` : 'EMP-ID@2027'}
-                </div>
+                <p className="text-[11px] font-semibold text-blue-800 bg-white border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  A unique, cryptographically random one-time password will be generated on save.
+                </p>
                 <p className="text-[10px] text-amber-900 leading-snug">
-                  Upon first login with this default password, the employee must immediately set a secure password and a 6-char Quick Login PIN, changing their status to a green box with <strong>1</strong>.
+                  Upon first login, the employee must immediately set their own strong password and optional 6-char Quick Login PIN, activating their status to <strong>1</strong>.
                 </p>
               </div>
 

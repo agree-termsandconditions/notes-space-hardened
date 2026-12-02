@@ -52,12 +52,8 @@ CREATE TABLE IF NOT EXISTS shared_sessions (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
--- Seed initial production administrators
-INSERT INTO users (emp_id, full_name, department, email, designation, user_type, is_admin, is_master_admin, passwordless_allowed, printer_access_allowed, password_hash, password_salt, quick_pin_hash, quick_pin_salt, is_activated, is_active)
-VALUES 
-('Akish', 'Akish', 'IT', 'akish@campus.edu', 'Master Administrator', 'master_admin', TRUE, TRUE, TRUE, TRUE, '4bdd9f06d57891ab41e5aa51d50ec60b307cc55ae5157fd6ea27842f0ac07772', '9209f6890c9487e30daf0dc8ca705f5c', '0ff6deecc841132f9be9398ad4aadd85ebec4d1b3d2516bf5f3ec97165bd40d4', '856548395a8c27df90324d5367f1d69c', TRUE, TRUE),
-('Meera', 'Dr. Meera Nair', 'Science', 'meera.nair@campus.edu', 'Senior Science Teacher', 'superuser', FALSE, FALSE, TRUE, TRUE, '635f230fd2b6a5f149a81153484bb23a6e1a217feb623f5edf83f2bdcc7d4f1d', 'd0fcedeb509bba9b8a3aba2479dc318d', '0f00cea29c6ddd7efb60f67ff9edbf7c170b15807f3ed4514aed0ae782020030', '571cab2ec2c7f05cbc823c9c3bd3eb93', TRUE, TRUE)
-ON CONFLICT (emp_id) DO NOTHING;
+-- Seed initial administrators via application bootstrap (BOOTSTRAP_ADMIN_PASSWORD / first-boot random setup).
+-- Avoid committing static password hashes or default passwords in SQL initialization scripts.
 
 -- ==============================================================================
 -- 3. NOTES SPACE LOGS & AUDIT DATABASE (notespace_logs_db)

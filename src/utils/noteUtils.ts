@@ -609,20 +609,34 @@ export function extractTagFacets(
   };
 }
 
-export function calculateHoursLeft(file: VaultFile, index: number = 0): number {
+export function calculateHoursLeft(file: VaultFile): number {
+  if (file.is_pinned) {
+    return Infinity;
+  }
   if (file.expires_at) {
     const remaining = Math.round((new Date(file.expires_at).getTime() - Date.now()) / (1000 * 60 * 60));
-    if (remaining > 0) return remaining;
+    return Math.max(0, remaining);
   }
   if (file.created_at) {
     const createdTime = new Date(file.created_at).getTime();
     if (!isNaN(createdTime)) {
-      const remaining = Math.round((createdTime + 48 * 3600 * 1000 - Date.now()) / (1000 * 60 * 60));
-      if (remaining > 0) return remaining;
+      const ttlHours = file.ttl_hours && file.ttl_hours > 0 ? file.ttl_hours : 48;
+      const remaining = Math.round((createdTime + ttlHours * 3600 * 1000 - Date.now()) / (1000 * 60 * 60));
+      return Math.max(0, remaining);
     }
   }
-  const demoHours = [47, 42, 36, 24, 19, 45, 31, 28, 12, 8];
-  return demoHours[index % demoHours.length];
+  return 0;
+}
+
+export function formatRetentionBadge(file: VaultFile): string {
+  if (file.is_pinned || file.ttl_hours === 0) return 'Term Pin';
+  const hours = calculateHoursLeft(file);
+  if (hours <= 0) return 'Expired';
+  if (hours >= 48) {
+    const days = Math.ceil(hours / 24);
+    return `${days}d left`;
+  }
+  return `${hours}h left`;
 }
 
 /**

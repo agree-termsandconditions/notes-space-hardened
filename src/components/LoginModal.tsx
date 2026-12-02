@@ -20,6 +20,7 @@ interface LoginModalProps {
   onClose: () => void;
   onLogout?: () => void;
   onLoginSuccess: (userData: {
+    empId?: string;
     username: string;
     fullName: string;
     role: string;
@@ -28,6 +29,7 @@ interface LoginModalProps {
     isAdmin: boolean;
     isMasterAdmin?: boolean;
     token?: string;
+    expiresAt?: number;
   }) => void;
 }
 
@@ -60,13 +62,24 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     setEmpId('');
     setPassword('');
     setShowPassword(false);
-    setIsPassReadOnly(true);
+    setIsPassReadOnly(false);
     setErrorMessage(null);
     setSuccessMessage(null);
     if (isOpen) {
       setShowResetModal(false);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isSubmitting, onClose]);
 
   const handleClose = () => {
     setEmpId('');
@@ -146,6 +159,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
       if (res.ok && data.success && data.user) {
         onLoginSuccess({
+          empId: data.user.empId,
           username: data.user.username,
           fullName: data.user.fullName,
           role: data.user.role,
@@ -154,6 +168,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           isAdmin: Boolean(data.user.isAdmin),
           isMasterAdmin: Boolean(data.user.isMasterAdmin),
           token: data.token,
+          expiresAt: data.expiresAt,
         });
         setEmpId('');
         setPassword('');
@@ -300,8 +315,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   data-lpignore="true"
                   data-form-type="other"
                   data-1p-ignore="true"
-                  readOnly={isPassReadOnly}
-                  onFocus={() => setIsPassReadOnly(false)}
+                  required
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);

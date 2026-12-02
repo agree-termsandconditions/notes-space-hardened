@@ -7,6 +7,8 @@ import {
   ChevronRight,
   LogOut,
   LogIn,
+  KeyRound,
+  RefreshCw,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -24,12 +26,15 @@ interface HeaderProps {
   onLogin: () => void;
   onLogout: () => void;
   onOpenHelp?: () => void;
+  onOpenChangePassword?: () => void;
+  onRefreshSession?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
-  currentUser = 'Dr. Meera Nair',
+  currentUser = 'Guest',
+  userRole = 'Standard Guest',
   userDepartment = 'Science',
   isLoggedIn,
   isAdmin = false,
@@ -37,12 +42,14 @@ export const Header: React.FC<HeaderProps> = ({
   onLogin,
   onLogout,
   onOpenHelp,
+  onOpenChangePassword,
+  onRefreshSession,
 }) => {
-  const isOnAdminView = ['admin', 'security', 'team', 'activity'].includes(activeTab);
+  const isOnAdminView = ['admin', 'security', 'team', 'activity', 'themes'].includes(activeTab);
   const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false);
   const profilePopoverRef = useRef<HTMLDivElement>(null);
 
-  // Close profile popover on click outside
+  // Close profile popover on click outside or Escape key
   useEffect(() => {
     if (!isProfilePopoverOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
@@ -53,8 +60,15 @@ export const Header: React.FC<HeaderProps> = ({
         setIsProfilePopoverOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsProfilePopoverOpen(false);
+    };
     window.addEventListener('mousedown', handleClickOutside);
-    return () => window.removeEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isProfilePopoverOpen]);
 
   // Derive compact single uppercase letter for the Chrome-style avatar circle
@@ -130,22 +144,22 @@ export const Header: React.FC<HeaderProps> = ({
             <HelpCircle className="w-4 h-4 text-slate-600" />
           </button>
 
-          {/* Institutional Session Auto-Logout Countdown Timer (when logged in on sm+) */}
+          {/* Institutional Session Auto-Logout Countdown Timer */}
           {isLoggedIn && sessionExpiresAt && (
             <div
-              className={`hidden sm:inline-flex px-2 sm:px-2.5 h-8 items-center rounded-xl text-xs font-mono font-bold tabular-nums border transition-all gap-1.5 select-none ${
+              className={`inline-flex px-2 sm:px-2.5 h-7.5 sm:h-8 items-center rounded-xl text-[10.5px] sm:text-xs font-mono font-bold tabular-nums border transition-all gap-1 sm:gap-1.5 select-none ${
                 secondsRemaining <= 120
                   ? 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse'
                   : 'bg-amber-50/90 text-amber-900 border-amber-200/90'
               }`}
-              aria-label={`Institutional Session Timeout: Auto-logout in ${formatTimer(secondsRemaining)}`}
+              aria-label={`Session Auto-Logout in ${formatTimer(secondsRemaining)}`}
             >
               <Clock
-                className={`w-3.5 h-3.5 shrink-0 ${
+                className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 ${
                   secondsRemaining <= 120 ? 'text-rose-600' : 'text-amber-700'
                 }`}
               />
-              <span className="leading-none text-[11px] sm:text-xs tracking-tight">{formatTimer(secondsRemaining)}</span>
+              <span className="leading-none tracking-tight">{formatTimer(secondsRemaining)}</span>
             </div>
           )}
 
@@ -186,16 +200,17 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="leading-none">{avatarLetter}</span>
               </button>
 
-              {/* Minimal Profile Popover with Sign Out */}
+              {/* Minimal Profile Popover with Role, Session Refresh, Password & Sign Out */}
               {isProfilePopoverOpen && (
-                <div className="absolute right-0 top-10 sm:top-11 w-64 bg-white border border-slate-200/95 rounded-2xl shadow-xl p-3 z-50 animate-in fade-in zoom-in-95 duration-150 space-y-2.5">
+                <div className="absolute right-0 top-10 sm:top-11 w-68 bg-white border border-slate-200/95 rounded-2xl shadow-xl p-3 z-50 animate-in fade-in zoom-in-95 duration-150 space-y-2.5">
                   <div className="flex items-center gap-3 p-1">
                     <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-600 to-indigo-700 text-white font-extrabold text-base flex items-center justify-center shrink-0 shadow-inner">
                       {avatarLetter}
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-extrabold text-slate-900 truncate leading-tight">{currentUser}</p>
-                      <p className="text-xs text-blue-700 font-semibold truncate mt-0.5">{userDepartment} Dept</p>
+                      <p className="text-[11px] text-blue-700 font-bold truncate mt-0.5">{userRole}</p>
+                      <p className="text-[10.5px] text-slate-500 font-medium truncate">{userDepartment} Dept</p>
                     </div>
                   </div>
 
@@ -220,13 +235,39 @@ export const Header: React.FC<HeaderProps> = ({
                     </button>
                   )}
 
+                  {onOpenChangePassword && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfilePopoverOpen(false);
+                        onOpenChangePassword();
+                      }}
+                      className="w-full py-2 px-3 rounded-xl text-xs font-bold border border-slate-200 hover:bg-slate-50 text-slate-800 flex items-center justify-between transition cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <KeyRound className="w-4 h-4 text-indigo-600 shrink-0" />
+                        <span>Change Password / PIN</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  )}
+
                   {sessionExpiresAt && (
-                    <div className="bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 flex items-center justify-between text-[11px] font-mono text-slate-600 font-semibold tabular-nums">
+                    <div className="bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 flex items-center justify-between text-[11px] font-mono text-slate-600 font-semibold tabular-nums gap-2">
                       <span className="flex items-center gap-1.5 text-slate-500">
                         <Clock className="w-3.5 h-3.5 shrink-0" />
-                        <span>Auto-Logout</span>
+                        <span>{formatTimer(secondsRemaining)}</span>
                       </span>
-                      <span className="font-bold text-slate-800">{formatTimer(secondsRemaining)}</span>
+                      {onRefreshSession && (
+                        <button
+                          type="button"
+                          onClick={onRefreshSession}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:border-blue-300 text-[10px] font-sans font-bold text-blue-700 cursor-pointer"
+                        >
+                          <RefreshCw className="w-2.5 h-2.5" />
+                          <span>+15m</span>
+                        </button>
+                      )}
                     </div>
                   )}
 

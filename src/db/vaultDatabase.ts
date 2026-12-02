@@ -2,8 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { SiteTheme } from '../types';
+import { SiteTheme, NoteReport } from '../types';
 import { WINTER_WONDERLAND_THEME } from '../theme/defaultTheme';
+import { sanitizeThemeSvgs } from '../utils/svgSanitizer';
 
 export interface DbUserRecord {
   id: number;
@@ -50,7 +51,9 @@ export interface DbUploadHistoryRecord {
   uploaded_at: string;
 }
 
-const DB_DIR = path.join(process.cwd(), 'database');
+const DB_DIR = process.env.VAULT_DB_DIR
+  ? path.resolve(process.env.VAULT_DB_DIR)
+  : path.join(process.cwd(), 'database');
 if (!fs.existsSync(DB_DIR)) {
   fs.mkdirSync(DB_DIR, { recursive: true });
 }
@@ -118,6 +121,8 @@ db.exec(`
     is_deleted INTEGER NOT NULL DEFAULT 0,
     deleted_at TEXT NOT NULL DEFAULT '',
     deleted_by TEXT NOT NULL DEFAULT '',
+    ttl_hours INTEGER NOT NULL DEFAULT 48,
+    is_pinned INTEGER NOT NULL DEFAULT 0,
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     is_link INTEGER NOT NULL DEFAULT 0,
@@ -166,15 +171,55 @@ db.exec(`
     expires_at INTEGER NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS revoked_tokens (
+    token_hash TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS departments (
+    id INTEGER PRIMARY KEY,
+    name TEXT UNIQUE NOT NULL,
+    short_name TEXT NOT NULL DEFAULT '',
+    shortcut TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT ''
+  );
+
+  CREATE TABLE IF NOT EXISTS password_reset_requests (
+    id INTEGER PRIMARY KEY,
+    emp_id TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    department TEXT NOT NULL,
+    email TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reset_token TEXT NOT NULL DEFAULT '',
+    token_expires_at TEXT NOT NULL DEFAULT '',
+    issued_by TEXT NOT NULL DEFAULT '',
+    requested_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL DEFAULT ''
+  );
+
+  CREATE TABLE IF NOT EXISTS note_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id INTEGER NOT NULL,
+    file_name TEXT NOT NULL,
+    reported_by TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS kv_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
 `);
 
-// Safe schema migrations for deleted_at and deleted_by
+// Safe schema migrations for existing SQLite databases
 try { db.exec("ALTER TABLE files ADD COLUMN deleted_at TEXT NOT NULL DEFAULT ''"); } catch (_e) {}
 try { db.exec("ALTER TABLE files ADD COLUMN deleted_by TEXT NOT NULL DEFAULT ''"); } catch (_e) {}
+try { db.exec("ALTER TABLE files ADD COLUMN ttl_hours INTEGER NOT NULL DEFAULT 48"); } catch (_e) {}
+try { db.exec("ALTER TABLE files ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0"); } catch (_e) {}
 
 export function getOrCreateHmacSecret(): string {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 32) {
@@ -185,6 +230,36 @@ export function getOrCreateHmacSecret(): string {
   const secret = crypto.randomBytes(32).toString('hex');
   db.prepare(`INSERT OR REPLACE INTO kv_meta (key, value) VALUES ('hmac_secret', ?)`).run(secret);
   return secret;
+}
+
+function getEscrowKek(): Buffer {
+  return crypto.createHash('sha256').update(`vault-escrow-kek:${getOrCreateHmacSecret()}`).digest();
+}
+
+function encryptEscrowPin(pin: string): string {
+  if (!pin || pin === 'PWDLESS_PUBLIC') return pin || 'PWDLESS_PUBLIC';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getEscrowKek(), iv);
+  const encrypted = Buffer.concat([cipher.update(pin, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `encv1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+function decryptEscrowPin(stored: string): string {
+  if (!stored || stored === 'PWDLESS_PUBLIC') return stored || '';
+  if (!stored.startsWith('encv1:')) {
+    // Legacy plaintext PIN migration support
+    return stored;
+  }
+  try {
+    const [, ivHex, tagHex, dataHex] = stored.split(':');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getEscrowKek(), Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const dec = Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]);
+    return dec.toString('utf8');
+  } catch {
+    return '';
+  }
 }
 
 export function syncUsersFromDb(seedUsers: DbUserRecord[]): DbUserRecord[] {
@@ -221,19 +296,8 @@ export function syncUsersFromDb(seedUsers: DbUserRecord[]): DbUserRecord[] {
     is_active: Boolean(r.is_active),
   }));
 
-  // Ensure default seed users (Akish, test, Meera) exist in DB
-  let modified = false;
-  for (const seed of seedUsers) {
-    if (!loaded.some((u) => u.emp_id.toLowerCase() === seed.emp_id.toLowerCase())) {
-      loaded.push(seed);
-      modified = true;
-    }
-  }
-  if (modified) {
-    saveUsersToDb(loaded);
-  } else {
-    exportSharedJsonSnapshots();
-  }
+  // Only seed initial bootstrap accounts when the users table is empty (never re-add deleted users)
+  exportSharedJsonSnapshots();
   return loaded;
 }
 
@@ -308,7 +372,8 @@ export function syncFilesFromDb(seedFiles: any[], pinMap: Map<number, string>): 
   const rows = db.prepare(`SELECT * FROM files ORDER BY id DESC`).all() as any[];
   const loaded = rows.map((r) => {
     const id = Number(r.id);
-    const pin = String(r.encryption_pin || (r.is_passwordless ? 'PWDLESS_PUBLIC' : ''));
+    const rawPinField = String(r.encryption_pin || (r.is_passwordless ? 'PWDLESS_PUBLIC' : ''));
+    const pin = decryptEscrowPin(rawPinField);
     pinMap.set(id, pin);
     let parsedTags: string[] = [];
     try {
@@ -344,6 +409,8 @@ export function syncFilesFromDb(seedFiles: any[], pinMap: Map<number, string>): 
       is_deleted: Boolean(r.is_deleted),
       deleted_at: r.deleted_at ? String(r.deleted_at) : undefined,
       deleted_by: r.deleted_by ? String(r.deleted_by) : undefined,
+      ttl_hours: Number(r.ttl_hours || 48),
+      is_pinned: Boolean(r.is_pinned),
       expires_at: String(r.expires_at),
       created_at: String(r.created_at),
       is_link: Boolean(r.is_link),
@@ -352,11 +419,9 @@ export function syncFilesFromDb(seedFiles: any[], pinMap: Map<number, string>): 
     };
   });
 
-  // If all files expired or were deleted, re-seed active study notes
-  const activeCount = loaded.filter((f) => !f.is_deleted && new Date(f.expires_at).getTime() > Date.now()).length;
-  if (activeCount === 0) {
-    saveFilesToDb(seedFiles, pinMap);
-    return seedFiles;
+  // Migrate legacy plaintext escrow PINs on disk cleanly without wiping soft-deleted retention records
+  if (rows.some((r) => r.encryption_pin && !String(r.encryption_pin).startsWith('encv1:') && r.encryption_pin !== 'PWDLESS_PUBLIC')) {
+    saveFilesToDb(loaded, pinMap);
   }
 
   return loaded;
@@ -372,16 +437,17 @@ export function saveFilesToDb(files: any[], pinMap: Map<number, string>): void {
         original_name, mime_type, file_extension, file_size, file_size_formatted,
         storage_path, encryption_salt, encryption_iv, encryption_pin,
         is_passwordless, is_directory, item_count, tags_json, custom_color,
-        download_count, is_deleted, deleted_at, deleted_by, expires_at, created_at, is_link, link_url, link_description
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        download_count, is_deleted, deleted_at, deleted_by, ttl_hours, is_pinned, expires_at, created_at, is_link, link_url, link_description
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const f of files) {
-      const pin = pinMap.get(Number(f.id)) || (f.is_passwordless ? 'PWDLESS_PUBLIC' : '12569c');
+      const plainPin = pinMap.get(Number(f.id)) || (f.is_passwordless ? 'PWDLESS_PUBLIC' : '');
+      const storedPin = encryptEscrowPin(plainPin);
       stmt.run(
         f.id,
         f.file_uuid || crypto.randomUUID(),
         f.batch_id || `BATCH-${f.id}`,
-        f.uploaded_by_emp_id || 'EMP-1001',
+        f.uploaded_by_emp_id || 'SYSTEM',
         f.uploader_name || 'Campus Member',
         f.department || 'Science',
         f.original_name,
@@ -392,7 +458,7 @@ export function saveFilesToDb(files: any[], pinMap: Map<number, string>): void {
         f.storage_path || '',
         f.encryption_salt || '',
         f.encryption_iv || '',
-        pin,
+        storedPin,
         f.is_passwordless ? 1 : 0,
         f.is_directory ? 1 : 0,
         Number(f.item_count || 0),
@@ -402,6 +468,8 @@ export function saveFilesToDb(files: any[], pinMap: Map<number, string>): void {
         f.is_deleted ? 1 : 0,
         f.deleted_at || '',
         f.deleted_by || '',
+        Number(f.ttl_hours || 48),
+        f.is_pinned ? 1 : 0,
         f.expires_at,
         f.created_at,
         f.is_link ? 1 : 0,
@@ -627,6 +695,49 @@ export function deleteSessionFromDb(token: string): void {
   } catch {}
 }
 
+function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex');
+}
+
+export function revokeTokenInDb(token: string, expiresAtMs: number): void {
+  try {
+    if (!token) return;
+    const now = Date.now();
+    db.prepare(`DELETE FROM revoked_tokens WHERE expires_at <= ?`).run(now);
+    db.prepare(`INSERT OR REPLACE INTO revoked_tokens (token_hash, expires_at) VALUES (?, ?)`).run(
+      hashToken(token),
+      Math.max(now + 60_000, Number(expiresAtMs || now + 7 * 24 * 3600 * 1000))
+    );
+  } catch {}
+}
+
+export function isTokenRevokedInDb(token: string): boolean {
+  try {
+    if (!token) return true;
+    const row = db
+      .prepare(`SELECT expires_at FROM revoked_tokens WHERE token_hash = ?`)
+      .get(hashToken(token)) as { expires_at?: number } | undefined;
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+export function deleteSessionsForUserInDb(empId: string): string[] {
+  const revoked: string[] = [];
+  try {
+    const rows = db
+      .prepare(`SELECT token, expires_at FROM sessions WHERE LOWER(emp_id) = LOWER(?)`)
+      .all(empId) as Array<{ token: string; expires_at: number }>;
+    for (const r of rows) {
+      revoked.push(r.token);
+      revokeTokenInDb(r.token, r.expires_at);
+    }
+    db.prepare(`DELETE FROM sessions WHERE LOWER(emp_id) = LOWER(?)`).run(empId);
+  } catch {}
+  return revoked;
+}
+
 export function loadActiveSessionsFromDb(): Map<string, any> {
   const map = new Map<string, any>();
   try {
@@ -689,7 +800,7 @@ export function exportSharedJsonSnapshots(): void {
       schema_version: '1.0',
       exported_at: new Date().toISOString(),
       sqlite_path: SQLITE_DB_PATH,
-      users: portableUsers.users,
+      users: portableUsers.users.map(({ password_hash, password_salt, quick_pin_hash, quick_pin_salt, ...u }) => u),
       files: files.map(({ encryption_pin, storage_path, ...rest }) => rest),
       file_upload_history: uploadHistory,
       audit_logs: logs,
@@ -707,6 +818,7 @@ export function getDatabaseSummary() {
   const totalFilesCount = (db.prepare(`SELECT COUNT(*) as cnt FROM files`).get() as any)?.cnt || 0;
   const uploadHistoryCount = (db.prepare(`SELECT COUNT(*) as cnt FROM file_upload_history`).get() as any)?.cnt || 0;
   const logsCount = (db.prepare(`SELECT COUNT(*) as cnt FROM audit_logs`).get() as any)?.cnt || 0;
+  const reportsCount = (db.prepare(`SELECT COUNT(*) as cnt FROM note_reports WHERE status = 'pending'`).get() as any)?.cnt || 0;
 
   let sqliteBytes = 0;
   try {
@@ -728,6 +840,7 @@ export function getDatabaseSummary() {
       total_files: Number(totalFilesCount),
       file_upload_history: Number(uploadHistoryCount),
       audit_logs: Number(logsCount),
+      pending_reports: Number(reportsCount),
     },
   };
 }
@@ -774,8 +887,9 @@ export function syncThemesFromDb(): { themes: SiteTheme[]; activeThemeId: string
           },
           cardSkins: WINTER_WONDERLAND_THEME.cardSkins,
         };
-        saveThemesToDb(themes);
       }
+      themes = themes.map((t) => (t.isBuiltIn ? t : sanitizeThemeSvgs(t)));
+      saveThemesToDb(themes);
     }
 
     let activeThemeId = '';
@@ -825,11 +939,15 @@ export function setActiveThemeIdInDb(themeId: string): void {
 
 export function addOrUpdateThemeInDb(theme: SiteTheme): SiteTheme[] {
   const { themes } = syncThemesFromDb();
-  const existingIdx = themes.findIndex((t: SiteTheme) => t.id === theme.id);
+  const safeTheme = sanitizeThemeSvgs(theme) as SiteTheme;
+  const existingIdx = themes.findIndex((t: SiteTheme) => t.id === safeTheme.id);
   if (existingIdx >= 0) {
-    themes[existingIdx] = { ...theme, isBuiltIn: themes[existingIdx].isBuiltIn };
+    if (themes[existingIdx].isBuiltIn) {
+      throw new Error('Built-in seasonal themes cannot be overwritten.');
+    }
+    themes[existingIdx] = { ...safeTheme, isBuiltIn: false };
   } else {
-    themes.unshift(theme);
+    themes.unshift({ ...safeTheme, isBuiltIn: false });
   }
   saveThemesToDb(themes);
   return themes;
@@ -844,5 +962,137 @@ export function deleteThemeFromDb(themeId: string): { themes: SiteTheme[]; activ
   }
   saveThemesToDb(themes);
   return { themes, activeThemeId };
+}
+
+// ================= DEPARTMENTS, RESET REQUESTS & NOTE REPORTS PERSISTENCE =================
+export function syncDepartmentsFromDb(seedDepts: any[]): any[] {
+  try {
+    const countRow = db.prepare(`SELECT COUNT(*) as cnt FROM departments`).get() as { cnt: number };
+    if (!countRow || countRow.cnt === 0) {
+      saveDepartmentsToDb(seedDepts);
+      return seedDepts;
+    }
+    const rows = db.prepare(`SELECT * FROM departments ORDER BY id ASC`).all() as any[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      name: String(r.name),
+      shortName: String(r.short_name || ''),
+      shortcut: String(r.shortcut),
+      description: String(r.description || ''),
+    }));
+  } catch {
+    return seedDepts;
+  }
+}
+
+export function saveDepartmentsToDb(depts: any[]): void {
+  db.exec('BEGIN TRANSACTION');
+  try {
+    db.exec('DELETE FROM departments');
+    const stmt = db.prepare(
+      `INSERT INTO departments (id, name, short_name, shortcut, description) VALUES (?, ?, ?, ?, ?)`
+    );
+    for (const d of depts) {
+      stmt.run(Number(d.id), String(d.name), String(d.shortName || ''), String(d.shortcut), String(d.description || ''));
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    console.error('Failed saving departments to SQLite:', err);
+  }
+}
+
+export function syncResetRequestsFromDb(): any[] {
+  try {
+    const rows = db.prepare(`SELECT * FROM password_reset_requests ORDER BY id DESC`).all() as any[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      emp_id: String(r.emp_id),
+      full_name: String(r.full_name),
+      department: String(r.department),
+      email: String(r.email),
+      reason: String(r.reason),
+      status: String(r.status),
+      reset_token: String(r.reset_token || ''),
+      token_expires_at: String(r.token_expires_at || ''),
+      issued_by: String(r.issued_by || ''),
+      requested_at: String(r.requested_at),
+      completed_at: String(r.completed_at || ''),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveResetRequestsToDb(reqs: any[]): void {
+  db.exec('BEGIN TRANSACTION');
+  try {
+    db.exec('DELETE FROM password_reset_requests');
+    const stmt = db.prepare(`
+      INSERT INTO password_reset_requests (
+        id, emp_id, full_name, department, email, reason, status,
+        reset_token, token_expires_at, issued_by, requested_at, completed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const r of reqs) {
+      stmt.run(
+        Number(r.id),
+        String(r.emp_id),
+        String(r.full_name),
+        String(r.department),
+        String(r.email),
+        String(r.reason),
+        String(r.status),
+        String(r.reset_token || ''),
+        String(r.token_expires_at || ''),
+        String(r.issued_by || ''),
+        String(r.requested_at),
+        String(r.completed_at || '')
+      );
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    console.error('Failed saving password reset requests to SQLite:', err);
+  }
+}
+
+export function addNoteReportToDb(fileId: number, fileName: string, reportedBy: string, reason: string): NoteReport {
+  const createdAt = new Date().toISOString();
+  const res = db
+    .prepare(`INSERT INTO note_reports (file_id, file_name, reported_by, reason, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)`)
+    .run(Number(fileId), String(fileName), String(reportedBy || 'Visitor'), String(reason).slice(0, 300), createdAt);
+  return {
+    id: Number(res.lastInsertRowid),
+    file_id: Number(fileId),
+    file_name: String(fileName),
+    reported_by: String(reportedBy || 'Visitor'),
+    reason: String(reason).slice(0, 300),
+    status: 'pending',
+    created_at: createdAt,
+  };
+}
+
+export function getNoteReportsFromDb(): NoteReport[] {
+  try {
+    const rows = db.prepare(`SELECT * FROM note_reports ORDER BY id DESC LIMIT 200`).all() as any[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      file_id: Number(r.file_id),
+      file_name: String(r.file_name),
+      reported_by: String(r.reported_by),
+      reason: String(r.reason),
+      status: (r.status || 'pending') as NoteReport['status'],
+      created_at: String(r.created_at),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function updateNoteReportStatusInDb(id: number, status: 'pending' | 'reviewed' | 'dismissed'): void {
+  try {
+    db.prepare(`UPDATE note_reports SET status = ? WHERE id = ?`).run(status, Number(id));
+  } catch {}
 }
 

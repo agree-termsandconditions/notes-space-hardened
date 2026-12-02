@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { SiteTheme } from '../types';
+import { sanitizeSvgMarkup, sanitizeCssColorValue } from '../utils/svgSanitizer';
 
 interface SeasonalThemeOverlayProps {
   activeTheme: SiteTheme | null;
@@ -231,10 +232,10 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
           role="region"
           aria-label="Seasonal announcement banner"
           style={{
-            background: navbar.bannerBg || 'linear-gradient(90deg, #064e3b, #991b1b, #064e3b)',
-            color: navbar.bannerTextColor || '#ffffff',
+            background: sanitizeCssColorValue(navbar.bannerBg) || 'linear-gradient(90deg, #064e3b, #991b1b, #064e3b)',
+            color: sanitizeCssColorValue(navbar.bannerTextColor) || '#ffffff',
           }}
-          className="w-full text-center py-1.5 px-4 font-semibold text-xs leading-tight shadow-xs select-none pointer-events-none relative z-40 transition-all duration-300"
+          className="w-full text-center py-1.5 px-4 font-semibold text-xs leading-tight shadow-xs select-none pointer-events-none relative z-30 transition-all duration-300"
         >
           <span>{navbar.bannerText}</span>
         </div>
@@ -245,7 +246,7 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
         <div
           aria-hidden="true"
           className="ww-overlay fixed top-[48px] sm:top-[50px] lg:top-[56px] left-0 w-full h-[26px] z-30 overflow-hidden"
-          dangerouslySetInnerHTML={{ __html: navbar.stringLightsSvg }}
+          dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(navbar.stringLightsSvg) }}
         />
       )}
 
@@ -258,7 +259,7 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
         >
           <div
             className="theme-runner-animated inline-block pt-1"
-            dangerouslySetInnerHTML={{ __html: navbar.runnerSvg }}
+            dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(navbar.runnerSvg) }}
           />
         </div>
       )}
@@ -268,8 +269,8 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
         <div
           aria-hidden="true"
           style={{ height: `${footer.blendHeight || 54}px` }}
-          className="ww-overlay fixed bottom-0 left-0 w-full z-[9996]"
-          dangerouslySetInnerHTML={{ __html: footer.blendSvg }}
+          className="ww-overlay fixed bottom-0 left-0 w-full z-[31]"
+          dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(footer.blendSvg) }}
         />
       )}
 
@@ -278,7 +279,7 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
         <canvas
           ref={santaCanvasRef}
           aria-hidden="true"
-          className="ww-overlay fixed bottom-[16px] left-0 w-full h-[70px] z-[9998]"
+          className="ww-overlay fixed bottom-[16px] left-0 w-full h-[70px] z-[32]"
         />
       )}
 
@@ -286,30 +287,30 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
       {corners?.bottomLeftSvg && (
         <div
           aria-hidden="true"
-          className={`ww-overlay fixed bottom-[12px] left-[22px] w-[180px] sm:w-[194px] z-[9999] transition-all duration-300 ${
+          className={`ww-overlay fixed bottom-[12px] left-[22px] w-[180px] sm:w-[194px] z-[33] transition-all duration-300 ${
             corners.scaleOnMobile ? 'hidden sm:block' : ''
           }`}
-          dangerouslySetInnerHTML={{ __html: corners.bottomLeftSvg }}
+          dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(corners.bottomLeftSvg) }}
         />
       )}
 
-      {/* 7. Bottom-Right Corner Scene (placed to the left of the floating Foxxy button) */}
+      {/* 7. Bottom-Right Corner Scene (placed cleanly beside Foxxy launcher) */}
       {corners?.bottomRightSvg && (
         <div
           aria-hidden="true"
-          className={`ww-overlay fixed bottom-[12px] right-[76px] sm:right-[88px] w-[140px] sm:w-[160px] z-[9997] transition-all duration-300 ${
+          className={`ww-overlay fixed bottom-[12px] right-[76px] sm:right-[88px] w-[140px] sm:w-[160px] z-[32] transition-all duration-300 ${
             corners.scaleOnMobile ? 'hidden sm:block' : ''
           }`}
-          dangerouslySetInnerHTML={{ __html: corners.bottomRightSvg }}
+          dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(corners.bottomRightSvg) }}
         />
       )}
 
-      {/* 8. Ambient Falling Snow Canvas */}
+      {/* 8. Ambient Falling Snow Canvas (strictly non-interactive & below modal layer) */}
       {ambient && ambient.fallingSnow && (
         <canvas
           ref={snowCanvasRef}
           aria-hidden="true"
-          className="ww-overlay fixed inset-0 w-full h-full z-[10000]"
+          className="ww-overlay fixed inset-0 w-full h-full z-[34]"
         />
       )}
     </>

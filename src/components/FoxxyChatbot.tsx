@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   Bot
 } from 'lucide-react';
+import { sanitizeMascotAssetPath } from '../utils/svgSanitizer';
 
 export interface ChatMessage {
   id: string;
@@ -28,7 +29,7 @@ interface FoxxyChatbotProps {
   currentUser?: string;
   userRole?: string;
   isLoggedIn?: boolean;
-  mascotOverride?: string;
+  mascotOverride?: string | { svgPath?: string; url?: string };
   onLogin?: () => void;
   onOpenUploadWizard?: () => void;
 }
@@ -120,9 +121,13 @@ export const FoxxyChatbot: React.FC<FoxxyChatbotProps> = ({
   // Foxxy Chatbot Option: Turned off for now as requested. Set to true to re-enable full chatbot.
   const CHATBOT_ENABLED = false;
 
-  const mascotSrc =
-    mascotOverride && !mascotOverride.includes('foxxy-christmas')
+  const rawMascot =
+    typeof mascotOverride === 'string'
       ? mascotOverride
+      : mascotOverride?.svgPath || mascotOverride?.url || '';
+  const mascotSrc =
+    rawMascot && !rawMascot.includes('foxxy-christmas')
+      ? sanitizeMascotAssetPath(rawMascot) || '/fox-idle.png'
       : '/fox-idle.png';
 
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
@@ -392,13 +397,13 @@ export const FoxxyChatbot: React.FC<FoxxyChatbotProps> = ({
 
   return (
     <>
-      {/* FLOATING LAUNCHER & COMING SOON MESSAGE */}
-      <div className="fixed bottom-6 right-3 sm:bottom-8 sm:right-6 z-[80] select-none">
+      {/* FLOATING LAUNCHER & COMING SOON MESSAGE (Kept strictly below modal overlays z-[60]+) */}
+      <div className="fixed bottom-4 right-3 sm:bottom-8 sm:right-6 z-[35] select-none">
         {/* Friendly Message Bubble when chat is turned off for now */}
         {isOpen && !CHATBOT_ENABLED && (
           <div
             ref={chatWindowRef}
-            className="absolute bottom-16 right-0 w-[280px] sm:w-[320px] bg-white/98 backdrop-blur-md border border-blue-200/90 rounded-2xl shadow-2xl p-3.5 animate-in fade-in zoom-in-95 duration-200 z-[95] text-left"
+            className="absolute bottom-14 sm:bottom-16 right-0 w-[268px] sm:w-[320px] bg-white/98 backdrop-blur-md border border-blue-200/90 rounded-2xl shadow-2xl p-3.5 animate-in fade-in zoom-in-95 duration-200 z-[38] text-left"
           >
             <div className="flex items-center justify-between gap-2 mb-2 pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -469,7 +474,7 @@ export const FoxxyChatbot: React.FC<FoxxyChatbotProps> = ({
             e.stopPropagation();
           }}
           onDrop={handleDropPrevent}
-          className={`fixed bottom-4 right-3 sm:bottom-6 sm:right-6 z-[95] flex flex-col bg-white border border-slate-200/90 rounded-3xl shadow-2xl overflow-hidden transition-all duration-200 animate-in fade-in zoom-in-95 ${
+          className={`fixed bottom-4 right-3 sm:bottom-6 sm:right-6 z-[45] flex flex-col bg-white border border-slate-200/90 rounded-3xl shadow-2xl overflow-hidden transition-all duration-200 animate-in fade-in zoom-in-95 ${
             isExpanded
               ? 'w-[calc(100vw-1.5rem)] sm:w-[580px] h-[calc(100vh-3rem)] sm:h-[680px] max-h-[92vh]'
               : 'w-[calc(100vw-1.5rem)] sm:w-[410px] h-[520px] sm:h-[580px] max-h-[86vh]'

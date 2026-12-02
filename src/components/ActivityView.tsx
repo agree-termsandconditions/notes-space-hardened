@@ -13,6 +13,7 @@ import {
   History,
   Users,
   HardDrive,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface UploadHistoryEntry {
@@ -89,7 +90,11 @@ const INITIAL_SEED_LOGS: AuditLog[] = [
   },
 ];
 
-export const ActivityView: React.FC = () => {
+interface ActivityViewProps {
+  isMasterAdmin?: boolean;
+}
+
+export const ActivityView: React.FC<ActivityViewProps> = ({ isMasterAdmin = false }) => {
   const [activeSubTab, setActiveSubTab] = useState<'logs' | 'uploads'>('logs');
   const [logs, setLogs] = useState<AuditLog[]>(INITIAL_SEED_LOGS);
   const [uploadHistory, setUploadHistory] = useState<UploadHistoryEntry[]>([]);
@@ -132,7 +137,7 @@ export const ActivityView: React.FC = () => {
     try {
       const res = await apiFetch('/api/db/summary');
       const data = await res.json();
-      if (data.success) setDbSummary(data.database || data);
+      if (data.success) setDbSummary(data.summary || data.database || data);
     } catch (e) {}
   };
 
@@ -209,50 +214,48 @@ export const ActivityView: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* Shared SQLite & Portable Users DB Panel */}
+      {/* Shared SQLite & Portable Users DB Panel (Full Export Restricted to Master Admin) */}
       <div className="bg-white border border-blue-200/90 rounded-2xl p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs font-extrabold text-blue-700 uppercase tracking-wider">
             <Database className="w-4 h-4 text-blue-600" />
-            <span>Unified SQLite Database & Portable Cross-App Users DB</span>
+            <span>Unified SQLite Database &amp; Audit Summary</span>
           </div>
           <p className="text-xs text-slate-600">
-            All <strong>Users ({dbSummary?.tables?.users ?? '10'})</strong>,{' '}
-            <strong>Files ({dbSummary?.tables?.active_files ?? dbSummary?.tables?.files ?? '10'})</strong>,{' '}
+            All <strong>Users ({dbSummary?.tables?.users ?? '0'})</strong>,{' '}
+            <strong>Files ({dbSummary?.tables?.active_files ?? dbSummary?.tables?.files ?? '0'})</strong>,{' '}
             <strong>File Upload History ({dbSummary?.tables?.file_upload_history ?? uploadHistory.length})</strong>, and{' '}
-            <strong>Audit Logs ({dbSummary?.tables?.audit_logs ?? logs.length})</strong> are stored in{' '}
-            <code className="font-mono font-bold text-slate-800 bg-slate-100 px-1.5 py-0.5 rounded">
-              /database/vault.sqlite
-            </code>{' '}
-            and synced to{' '}
-            <code className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
-              /database/users_db.json
-            </code>{' '}
-            so you can share the exact same Users DB with another app (or verify logins via{' '}
-            <code className="font-mono text-slate-800">POST /api/db/auth-verify</code>).
+            <strong>Audit Logs ({dbSummary?.tables?.audit_logs ?? logs.length})</strong> are encrypted and stored in SQLite WAL.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => handleDownloadDbFile('users', 'users_db.json')}
-            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition"
-            title="Download Portable Users DB JSON for use in another application"
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>Download Shared Users DB (JSON)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleDownloadDbFile('sqlite', 'vault.sqlite')}
-            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition"
-            title="Download full SQLite3 database file (users, files, file_upload_history, audit_logs)"
-          >
-            <HardDrive className="w-3.5 h-3.5" />
-            <span>Download vault.sqlite</span>
-          </button>
-        </div>
+        {isMasterAdmin ? (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleDownloadDbFile('users', 'users_db.json')}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition"
+              title="Download Redacted Users Directory JSON"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Download Users Directory (JSON)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDownloadDbFile('sqlite', 'vault.sqlite')}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition"
+              title="Download full SQLite3 database snapshot"
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              <span>Download vault.sqlite</span>
+            </button>
+          </div>
+        ) : (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold shrink-0">
+            <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+            <span>Full DB Export restricted to Master Admin</span>
+          </div>
+        )}
       </div>
 
       {/* Main Logs & Upload History Card */}
@@ -338,15 +341,17 @@ export const ActivityView: React.FC = () => {
                   <span>Export CSV</span>
                 </button>
 
-                {/* Clear Logs */}
-                <button
-                  onClick={handleClearLogs}
-                  className="border border-rose-200 hover:bg-rose-50 text-rose-700 font-bold text-xs px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
-                  title="Reset Audit Logs"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Clear</span>
-                </button>
+                {/* Clear Logs (Master Admin Only) */}
+                {isMasterAdmin && (
+                  <button
+                    onClick={handleClearLogs}
+                    className="border border-rose-200 hover:bg-rose-50 text-rose-700 font-bold text-xs px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+                    title="Reset Audit Logs"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear</span>
+                  </button>
+                )}
               </>
             )}
           </div>

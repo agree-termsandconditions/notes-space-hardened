@@ -12,12 +12,15 @@ import {
   getFileColorTheme,
   filterVaultFiles,
   extractTagFacets,
-  calculateHoursLeft,
+  formatRetentionBadge,
   isRestrictedAdultQuery,
   getDisplayNoteTitle,
   getNoteTitleFontInfo,
 } from '../utils/noteUtils';
 import { apiFetch } from '../utils/apiFetch';
+import { sanitizeSvgMarkup, sanitizeCssColorValue } from '../utils/svgSanitizer';
+import { EditNoteMetaModal } from './EditNoteMetaModal';
+import { ReportNoteModal } from './ReportNoteModal';
 import {
   Clock,
   Search,
@@ -44,6 +47,9 @@ import {
   Download,
   Info,
   Trash2,
+  Flag,
+  Pencil,
+  User,
 } from 'lucide-react';
 
 interface RepositoryCardProps {
@@ -53,6 +59,11 @@ interface RepositoryCardProps {
   onOpenUpload?: () => void;
   onUpdateFileMeta?: (fileId: number, tags: string[], customColor?: string) => Promise<void> | void;
   isAdmin?: boolean;
+  isLoggedIn?: boolean;
+  isSuperuser?: boolean;
+  currentEmpId?: string;
+  currentUser?: string;
+  departments?: DepartmentConfig[];
   activeTheme?: SiteTheme | null;
 }
 
@@ -213,80 +224,26 @@ export const triggerMaskedFileDownload = async (
   }
 };
 
-// Opens a file preview safely with vanity origin / about:blank masking
-// The address bar shows about:blank or domain origin to eliminate pentest path attacks
+// Opens a file preview cleanly in a new browser tab using an object URL (never auto-downloads on failure)
 export const openMaskedFileInBrowser = async (
   fileId: number,
-  pin: string = 'PWDLESS_PUBLIC',
-  fileName?: string
-) => {
-  // Open window immediately synchronously to prevent browser popup blockers
-  const newTab = window.open('about:blank', '_blank');
+  pin: string = 'PWDLESS_PUBLIC'
+): Promise<boolean> => {
   try {
     const res = await apiFetch(`/api/preview/${fileId}?pin=${encodeURIComponent(pin)}`);
-    if (res.ok) {
-      const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      if (newTab) {
-        const title = (fileName || 'Vault Document Preview').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m] || m));
-        try {
-          // Masks the browser address bar to show about:blank or origin without backend API path
-          newTab.history.replaceState(null, title, window.location.origin);
-        } catch {}
-
-        newTab.document.open();
-        newTab.document.write(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${title}</title>
-  <link rel="icon" href="/vite.svg">
-  <style>
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100vw;
-      height: 100vh;
-      overflow: hidden;
-      background-color: #0f172a;
-    }
-    iframe {
-      width: 100%;
-      height: 100%;
-      border: none;
-      display: block;
-    }
-  </style>
-</head>
-<body>
-  <iframe src="${blobUrl}" allowfullscreen></iframe>
-</body>
-</html>`);
-        newTab.document.close();
-      } else {
-        // Fallback if popup blocker intercepted newTab
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        if (fileName) a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
-      }
-    } else {
-      if (newTab) newTab.close();
-      const errText = await res.text().catch(() => '');
-      console.warn('Unable to load file preview:', errText);
-    }
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const opened = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    return Boolean(opened);
   } catch (err) {
-    if (newTab) newTab.close();
     console.error('Error opening file preview:', err);
+    return false;
   }
 };
 
-// Directly opens a file or link in a new browser tab with path-masking to prevent pentest path exposure
+// Directly opens a file or link in a new browser tab
 export const openFileDirectly = (
   file: VaultFile,
   pin: string = 'PWDLESS_PUBLIC'
@@ -295,7 +252,7 @@ export const openFileDirectly = (
     openExternalUrlSafely(file.link_url);
     return;
   }
-  openMaskedFileInBrowser(file.id, pin, file.original_name);
+  void openMaskedFileInBrowser(file.id, pin);
 };
 
 // Highlights real-time search query matches inside filenames or tags
@@ -337,19 +294,35 @@ const HighlightedText: React.FC<{ text: string; query: string }> = ({ text, quer
 export const RepositoryCard: React.FC<RepositoryCardProps> = ({
   files,
   onSelectFile,
+  onRefresh,
   onOpenUpload,
   isAdmin = false,
+  isLoggedIn = false,
+  isSuperuser = false,
+  currentEmpId = '',
+  currentUser = 'Guest',
+  departments: propDepartments,
   activeTheme = null,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [selectedTag, setSelectedTag] = useState<string>('All');
+  const [selectedGrade, setSelectedGrade] = useState<string>('All');
+  const [onlyMyNotes, setOnlyMyNotes] = useState<boolean>(false);
   const [accessFilter, setAccessFilter] = useState<'all' | 'public' | 'protected'>('all');
   const [isAccessDropdownOpen, setIsAccessDropdownOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [activeMenuId, setActiveMenuId] = useState<number | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
-  const [departments, setDepartments] = useState<DepartmentConfig[]>(DEFAULT_DEPARTMENTS);
+  const [editingFile, setEditingFile] = useState<VaultFile | null>(null);
+  const [reportingFile, setReportingFile] = useState<VaultFile | null>(null);
+  const [departments, setDepartments] = useState<DepartmentConfig[]>(propDepartments || DEFAULT_DEPARTMENTS);
+
+  useEffect(() => {
+    if (propDepartments && propDepartments.length > 0) {
+      setDepartments(propDepartments);
+    }
+  }, [propDepartments]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const desktopSearchInputRef = useRef<HTMLInputElement>(null);
@@ -387,8 +360,15 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
 
   useEffect(() => {
     const handleOutsideClick = () => setActiveMenuId(null);
+    const handleEscMenu = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveMenuId(null);
+    };
     window.addEventListener('click', handleOutsideClick);
-    return () => window.removeEventListener('click', handleOutsideClick);
+    window.addEventListener('keydown', handleEscMenu);
+    return () => {
+      window.removeEventListener('click', handleOutsideClick);
+      window.removeEventListener('keydown', handleEscMenu);
+    };
   }, []);
 
   // Keyboard shortcut "/" or Ctrl+K to focus real-time filter input
@@ -461,26 +441,56 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
 
   const isSearchRestricted = isRestrictedAdultQuery(searchTerm);
 
-  const filteredFiles = useMemo(
-    () =>
-      filterVaultFiles(nonDirectoryFiles, {
-        searchTerm,
-        selectedTag,
-        selectedColorHex: 'All',
-        accessFilter,
-        departments,
-      }),
-    [nonDirectoryFiles, searchTerm, selectedTag, accessFilter, departments]
-  );
+  const availableGrades = useMemo(() => {
+    const gradeSet = new Set<string>();
+    nonDirectoryFiles.forEach((f) => {
+      (f.tags || []).forEach((t) => {
+        const up = String(t || '').trim().toUpperCase();
+        if (/^(?:[1-9]|1[0-2]|PF|BF|AF)$/.test(up)) {
+          gradeSet.add(up);
+        }
+      });
+    });
+    const order = ['PF', 'BF', 'AF', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+    return Array.from(gradeSet).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  }, [nonDirectoryFiles]);
+
+  const filteredFiles = useMemo(() => {
+    let list = filterVaultFiles(nonDirectoryFiles, {
+      searchTerm,
+      selectedTag,
+      selectedColorHex: 'All',
+      accessFilter,
+      departments,
+    });
+    if (selectedGrade !== 'All') {
+      const gLower = selectedGrade.toLowerCase();
+      list = list.filter((f) => (f.tags || []).some((t) => String(t).trim().toLowerCase() === gLower));
+    }
+    if (onlyMyNotes && isLoggedIn) {
+      const empLow = currentEmpId.toLowerCase();
+      const usrLow = currentUser.toLowerCase();
+      list = list.filter(
+        (f) =>
+          (empLow && String(f.uploaded_by_emp_id || '').toLowerCase() === empLow) ||
+          (usrLow && String(f.uploader_name || '').toLowerCase() === usrLow)
+      );
+    }
+    return list;
+  }, [nonDirectoryFiles, searchTerm, selectedTag, selectedGrade, onlyMyNotes, isLoggedIn, currentEmpId, currentUser, accessFilter, departments]);
 
   const isFiltering =
     searchTerm.trim().length > 0 ||
     selectedTag !== 'All' ||
+    selectedGrade !== 'All' ||
+    onlyMyNotes ||
     accessFilter !== 'all';
 
   const resetAllFilters = () => {
     setSearchTerm('');
     setSelectedTag('All');
+    setSelectedGrade('All');
+    setOnlyMyNotes(false);
     setAccessFilter('all');
   };
 
@@ -499,73 +509,115 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
 
   return (
     <div className="max-w-[1440px] mx-auto w-full flex-1 flex flex-col min-h-0 font-sans">
-      {/* ================= NOTES SPACE COMPACT SINGLE-ROW FILTER BAR ================= */}
+      {/* ================= NOTES SPACE COMPACT FILTER BAR ================= */}
       <section
         aria-label="Notes Space Single-Row Filter Bar"
-        className="notes-filter-bar w-full bg-white/95 backdrop-blur-md rounded-2xl border border-blue-200/60 shadow-[0_4px_24px_-2px_rgba(59,130,246,0.18),0_2px_8px_-1px_rgba(15,23,42,0.05)] px-2.5 sm:px-3 py-0.5 sm:py-0.5 min-[1025px]:py-1.5 mb-1.5 min-[1025px]:mb-2.5 flex items-center justify-between gap-1.5 sm:gap-2 transition-all relative z-30"
+        className="notes-filter-bar w-full bg-white/95 backdrop-blur-md rounded-2xl border border-blue-200/60 shadow-[0_4px_24px_-2px_rgba(59,130,246,0.18),0_2px_8px_-1px_rgba(15,23,42,0.05)] px-2.5 sm:px-3 py-1 min-[1025px]:py-1.5 mb-1.5 min-[1025px]:mb-2.5 flex items-center justify-between gap-1.5 sm:gap-2 transition-all relative z-30"
       >
-        {/* Left Section: Tag Icon + Horizontally Scrollable Subject Tags */}
-        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar shrink min-w-0 pr-1 py-0">
-          <Tag className="w-3 h-3 text-slate-400 shrink-0 ml-0.5 mr-0.5" />
+        {/* Left Section: Tag Icon + Horizontally Scrollable Subject/Grade/Owner Pills with subtle edge cue */}
+        <div className="relative flex-1 min-w-0 flex items-center">
+          <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar shrink min-w-0 pr-5 py-0.5 scroll-smooth">
+            <Tag className="w-3 h-3 text-slate-400 shrink-0 ml-0.5 mr-0.5" />
 
-          {/* All Subjects Tag Pill */}
-          <button
-            type="button"
-            onClick={() => setSelectedTag('All')}
-            className={`filter-tag-pill h-5.5 min-[1025px]:h-6 px-2.5 rounded-full text-[9px] sm:text-[9.5px] min-[1025px]:text-[10px] font-bold transition-all shrink-0 cursor-pointer inline-flex items-center ${
-              selectedTag === 'All'
-                ? 'bg-slate-900 text-white shadow-2xs font-extrabold'
-                : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
-            }`}
-          >
-            All
-          </button>
-
-          {/* Department / Subject Tags */}
-          {departments.map((dept) => {
-            const shortTag = shortenTag(dept.name);
-            const count = facets.departmentCounts[shortTag] || 0;
-            const isActive =
-              selectedTag.toLowerCase() === dept.name.toLowerCase() ||
-              selectedTag.toLowerCase() === shortTag.toLowerCase();
-            return (
-              <button
-                key={dept.id}
-                type="button"
-                onClick={() => setSelectedTag(isActive ? 'All' : shortTag)}
-                className={`filter-tag-pill h-5.5 min-[1025px]:h-6 px-2 sm:px-2.5 rounded-full text-[9px] sm:text-[9.5px] min-[1025px]:text-[10px] font-semibold transition-all shrink-0 cursor-pointer inline-flex items-center gap-1 ${
-                  isActive
-                    ? 'bg-slate-900 text-white font-extrabold shadow-2xs'
-                    : 'bg-slate-100/90 hover:bg-slate-200/80 text-slate-700'
-                }`}
-                aria-label={`${dept.name} filter`}
-              >
-                <span>#{shortTag}</span>
-                {count > 0 && (
-                  <span
-                    className={`text-[8.5px] px-1 py-0 rounded-full font-mono font-bold tabular-nums ${
-                      isActive ? 'bg-white/20 text-white' : 'bg-white text-slate-600'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-
-          {/* Reset Button when filters are active */}
-          {isFiltering && (
+            {/* All Subjects Tag Pill */}
             <button
               type="button"
-              onClick={resetAllFilters}
-              className="filter-tag-pill h-5.5 min-[1025px]:h-6 text-[8.5px] sm:text-[9px] font-bold text-rose-700 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 rounded-full inline-flex items-center gap-0.5 transition-all cursor-pointer shrink-0 ml-1"
-              aria-label="Clear all active search and tag filters"
+              onClick={() => setSelectedTag('All')}
+              className={`filter-tag-pill h-5.5 min-[1025px]:h-6 px-2.5 rounded-full text-[9px] sm:text-[9.5px] min-[1025px]:text-[10px] font-bold transition-all shrink-0 cursor-pointer inline-flex items-center ${
+                selectedTag === 'All'
+                  ? 'bg-slate-900 text-white shadow-2xs font-extrabold'
+                  : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+              }`}
             >
-              <X className="w-2.5 h-2.5" />
-              <span>Reset</span>
+              All
             </button>
-          )}
+
+            {isLoggedIn && (
+              <button
+                type="button"
+                onClick={() => setOnlyMyNotes((prev) => !prev)}
+                className={`filter-tag-pill h-5.5 min-[1025px]:h-6 px-2 sm:px-2.5 rounded-full text-[9px] sm:text-[9.5px] min-[1025px]:text-[10px] font-bold transition-all shrink-0 cursor-pointer inline-flex items-center gap-1 ${
+                  onlyMyNotes
+                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    : 'bg-indigo-50/80 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/70'
+                }`}
+              >
+                <User className="w-2.5 h-2.5 shrink-0" />
+                <span>My Notes</span>
+              </button>
+            )}
+
+            {availableGrades.length > 0 && (
+              <select
+                aria-label="Filter by Grade"
+                value={selectedGrade}
+                onChange={(e) => setSelectedGrade(e.target.value)}
+                className={`h-5.5 min-[1025px]:h-6 px-2 rounded-full text-[9px] sm:text-[9.5px] min-[1025px]:text-[10px] font-bold border transition-all shrink-0 cursor-pointer outline-none ${
+                  selectedGrade !== 'All'
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-slate-100/90 text-slate-700 border-slate-200/80 hover:bg-slate-200/70'
+                }`}
+              >
+                <option value="All">All Grades</option>
+                {availableGrades.map((g) => (
+                  <option key={g} value={g} className="bg-white text-slate-900">
+                    Grade {g}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Department / Subject Tags */}
+            {departments.map((dept) => {
+              const shortTag = shortenTag(dept.name);
+              const count = facets.departmentCounts[shortTag] || 0;
+              const isActive =
+                selectedTag.toLowerCase() === dept.name.toLowerCase() ||
+                selectedTag.toLowerCase() === shortTag.toLowerCase();
+              return (
+                <button
+                  key={dept.id}
+                  type="button"
+                  onClick={() => setSelectedTag(isActive ? 'All' : shortTag)}
+                  className={`filter-tag-pill h-5.5 min-[1025px]:h-6 px-2 sm:px-2.5 rounded-full text-[9px] sm:text-[9.5px] min-[1025px]:text-[10px] font-semibold transition-all shrink-0 cursor-pointer inline-flex items-center gap-1 ${
+                    isActive
+                      ? 'bg-slate-900 text-white font-extrabold shadow-2xs'
+                      : 'bg-slate-100/90 hover:bg-slate-200/80 text-slate-700'
+                  }`}
+                  aria-label={`${dept.name} filter`}
+                >
+                  <span>#{shortTag}</span>
+                  {count > 0 && (
+                    <span
+                      className={`text-[8.5px] px-1 py-0 rounded-full font-mono font-bold tabular-nums ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-white text-slate-600'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+
+            {/* Reset Button when filters are active */}
+            {isFiltering && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="filter-tag-pill h-5.5 min-[1025px]:h-6 text-[8.5px] sm:text-[9px] font-bold text-rose-700 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 rounded-full inline-flex items-center gap-0.5 transition-all cursor-pointer shrink-0 ml-1"
+                aria-label="Clear all active search and tag filters"
+              >
+                <X className="w-2.5 h-2.5" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+          {/* Right scroll cue fade on mobile/tablet horizontal pill bar */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute right-0 top-0 bottom-0 w-5 bg-gradient-to-l from-white/95 to-transparent"
+          />
         </div>
 
         {/* Right Section: Responsive Search + Access Level Filter + Grid/List View Switcher */}
@@ -943,7 +995,17 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
           {filteredFiles.map((file, index) => {
             const theme = getFileColorTheme(file);
             const isLink = !!file.is_link;
-            const hoursLeft = calculateHoursLeft(file, index);
+            const retentionLabel = formatRetentionBadge(file);
+            const canEditMeta = Boolean(
+              isAdmin ||
+                (isLoggedIn &&
+                  ((currentEmpId &&
+                    file.uploaded_by_emp_id &&
+                    file.uploaded_by_emp_id.toLowerCase() === currentEmpId.toLowerCase()) ||
+                    (currentUser &&
+                      file.uploader_name &&
+                      file.uploader_name.toLowerCase() === currentUser.toLowerCase())))
+            );
 
             // Active Seasonal Theme Card Skin (rotates across variants)
             const activeSkin =
@@ -970,63 +1032,57 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                 style={
                   activeSkin
                     ? {
-                        backgroundColor: activeSkin.bgColor,
-                        borderColor: activeSkin.borderColor || 'transparent',
+                        backgroundColor: sanitizeCssColorValue(activeSkin.bgColor) || undefined,
+                        borderColor: sanitizeCssColorValue(activeSkin.borderColor) || 'transparent',
                       }
                     : undefined
                 }
-                onClick={() => {
-                  if (file.is_passwordless) {
-                    openFileDirectly(file, 'PWDLESS_PUBLIC');
-                  } else {
-                    onSelectFile(file, 'decrypt');
-                  }
-                }}
+                onClick={() => onSelectFile(file, 'decrypt')}
                 className={`sticky-card ${activeSkin ? '' : theme.cardBg} ${
                   isMenuOpen ? 'z-40' : 'z-10'
                 } flex flex-col justify-between p-2.5 sm:p-3 select-none group relative overflow-visible`}
               >
-                {/* Seasonal Card Edge & Corner SVGs (Non-blocking, pointer-events: none) */}
+                {/* Seasonal Card Edge & Corner SVGs (Sanitized & Non-blocking) */}
                 {activeSkin?.decorations?.topLeftSvg && (
                   <div
                     aria-hidden="true"
                     className="absolute top-0 left-0 pointer-events-none select-none z-10"
-                    dangerouslySetInnerHTML={{ __html: activeSkin.decorations.topLeftSvg }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(activeSkin.decorations.topLeftSvg) }}
                   />
                 )}
                 {activeSkin?.decorations?.topSvg && (
                   <div
                     aria-hidden="true"
                     className="absolute top-0 inset-x-0 pointer-events-none select-none z-10"
-                    dangerouslySetInnerHTML={{ __html: activeSkin.decorations.topSvg }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(activeSkin.decorations.topSvg) }}
                   />
                 )}
                 {activeSkin?.decorations?.topRightSvg && (
                   <div
                     aria-hidden="true"
                     className="absolute top-0 right-0 pointer-events-none select-none z-10"
-                    dangerouslySetInnerHTML={{ __html: activeSkin.decorations.topRightSvg }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(activeSkin.decorations.topRightSvg) }}
                   />
                 )}
                 {activeSkin?.decorations?.bottomLeftSvg && (
                   <div
                     aria-hidden="true"
                     className="absolute bottom-0 left-0 pointer-events-none select-none z-10"
-                    dangerouslySetInnerHTML={{ __html: activeSkin.decorations.bottomLeftSvg }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(activeSkin.decorations.bottomLeftSvg) }}
                   />
                 )}
                 {activeSkin?.decorations?.bottomSvg && (
                   <div
                     aria-hidden="true"
                     className="absolute bottom-0 inset-x-0 pointer-events-none select-none z-10"
-                    dangerouslySetInnerHTML={{ __html: activeSkin.decorations.bottomSvg }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(activeSkin.decorations.bottomSvg) }}
                   />
                 )}
                 {activeSkin?.decorations?.bottomRightSvg && (
                   <div
                     aria-hidden="true"
                     className="absolute bottom-0 right-0 pointer-events-none select-none z-10"
-                    dangerouslySetInnerHTML={{ __html: activeSkin.decorations.bottomRightSvg }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(activeSkin.decorations.bottomRightSvg) }}
                   />
                 )}
 
@@ -1063,23 +1119,19 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                   {isMenuOpen && (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute right-0 top-7 w-48 bg-white border border-slate-200/95 rounded-xl shadow-2xl p-1.5 z-50 space-y-0.5 text-left text-xs font-sans"
+                      className="absolute right-0 top-7 w-50 bg-white border border-slate-200/95 rounded-xl shadow-2xl p-1.5 z-50 space-y-0.5 text-left text-xs font-sans"
                     >
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setActiveMenuId(null);
-                          if (file.is_passwordless) {
-                            openFileDirectly(file, 'PWDLESS_PUBLIC');
-                          } else {
-                            onSelectFile(file, 'decrypt');
-                          }
+                          onSelectFile(file, 'decrypt');
                         }}
                         className="w-full text-left px-2.5 py-2 sm:py-1.5 font-semibold text-slate-900 hover:bg-blue-50 hover:text-blue-700 rounded-lg flex items-center gap-2 cursor-pointer"
                       >
                         <ExternalLink className="w-4 h-4 text-blue-600 shrink-0" />
-                        <span>{file.is_passwordless ? 'Open Note Directly' : 'Unlock & Open Note'}</span>
+                        <span>{file.is_passwordless ? 'Preview & Open Note' : 'Unlock & Open Note'}</span>
                       </button>
 
                       {isLink ? (
@@ -1113,6 +1165,21 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                         </button>
                       )}
 
+                      {canEditMeta && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveMenuId(null);
+                            setEditingFile(file);
+                          }}
+                          className="w-full text-left px-2.5 py-2 sm:py-1.5 font-semibold text-slate-900 hover:bg-indigo-50 hover:text-indigo-700 rounded-lg flex items-center gap-2 cursor-pointer"
+                        >
+                          <Pencil className="w-4 h-4 text-indigo-600 shrink-0" />
+                          <span>Edit Tags &amp; Color</span>
+                        </button>
+                      )}
+
                       {isAdmin && (
                         <button
                           type="button"
@@ -1127,6 +1194,19 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                           <span>Technical Specs</span>
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveMenuId(null);
+                          setReportingFile(file);
+                        }}
+                        className="w-full text-left px-2.5 py-2 sm:py-1.5 font-semibold text-amber-700 hover:bg-amber-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                      >
+                        <Flag className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>Report Note</span>
+                      </button>
 
                       <div className="h-px bg-slate-200 my-1" />
                       <button
@@ -1213,7 +1293,7 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                       className="text-[7.5px] sm:text-[8px] font-bold text-slate-700 tabular-nums leading-none inline-flex items-center justify-end gap-0.5 shrink-0 ml-auto"
                     >
                       <Clock className="w-2.5 h-2.5 text-slate-500 shrink-0 stroke-[2.5]" />
-                      <span className="leading-none whitespace-nowrap">{hoursLeft}h left</span>
+                      <span className="leading-none whitespace-nowrap">{retentionLabel}</span>
                     </div>
                   </div>
                 </div>
@@ -1222,10 +1302,25 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
           })}
         </main>
       ) : (
-        /* STRUCTURED DESKTOP TABLE LIST VIEW (Refined, Compact & Proportional) */
+        /* STRUCTURED TABLE LIST VIEW (With Pin New Note + Row Action Parity) */
         <div className="w-full bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-xs mt-2 mb-6">
+          <div className="px-3 py-2 border-b border-slate-200/80 bg-slate-50/70 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-600">
+              Showing {filteredFiles.length} study note{filteredFiles.length === 1 ? '' : 's'}
+            </span>
+            {onOpenUpload && (
+              <button
+                type="button"
+                onClick={onOpenUpload}
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              >
+                <FilePlus className="w-3.5 h-3.5" />
+                <span>Pin New Note</span>
+              </button>
+            )}
+          </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full min-w-[760px] text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50/95 text-slate-500 font-bold border-b border-slate-200 uppercase text-[9.5px] tracking-wider">
                   <th className="py-2.5 px-3">Type</th>
@@ -1234,28 +1329,32 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                   <th className="py-2.5 px-3">Size</th>
                   <th className="py-2.5 px-3">Author</th>
                   <th className="py-2.5 px-3">Access</th>
-                  <th className="py-2.5 px-3">TTL</th>
+                  <th className="py-2.5 px-3">Retention</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredFiles.map((file, idx) => {
+                {filteredFiles.map((file) => {
                   const theme = getFileColorTheme(file);
                   const isLink = !!file.is_link;
-                  const hoursLeft = calculateHoursLeft(file, idx);
+                  const retentionLabel = formatRetentionBadge(file);
                   const displayTags = getAcademicTagsOnly(file);
                   const tableDisplayTitle = getDisplayNoteTitle(file.original_name, isLink, file.file_extension);
+                  const canEditMeta = Boolean(
+                    isAdmin ||
+                      (isLoggedIn &&
+                        ((currentEmpId &&
+                          file.uploaded_by_emp_id &&
+                          file.uploaded_by_emp_id.toLowerCase() === currentEmpId.toLowerCase()) ||
+                          (currentUser &&
+                            file.uploader_name &&
+                            file.uploader_name.toLowerCase() === currentUser.toLowerCase())))
+                  );
 
                   return (
                     <tr
                       key={file.id}
-                      onClick={() => {
-                        if (file.is_passwordless) {
-                          openFileDirectly(file, 'PWDLESS_PUBLIC');
-                        } else {
-                          onSelectFile(file, 'decrypt');
-                        }
-                      }}
+                      onClick={() => onSelectFile(file, 'decrypt')}
                       className="hover:bg-blue-50/40 cursor-pointer transition-colors group"
                     >
                       <td className="py-2 px-3 font-mono font-bold">
@@ -1304,26 +1403,64 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="py-2 px-3 text-slate-600 font-semibold text-[10.5px] tabular-nums">
+                      <td className="py-2 px-3 text-slate-600 font-semibold text-[10.5px] tabular-nums whitespace-nowrap">
                         <span className="inline-flex items-center gap-1 leading-none">
                           <Clock className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                          <span>{hoursLeft}h left</span>
+                          <span>{retentionLabel}</span>
                         </span>
                       </td>
                       <td className="py-2 px-3 text-right">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (file.is_passwordless) {
-                              openFileDirectly(file, 'PWDLESS_PUBLIC');
-                            } else {
-                              onSelectFile(file, 'decrypt');
-                            }
-                          }}
-                          className="px-3 py-1 rounded-lg bg-slate-100 group-hover:bg-blue-600 group-hover:text-white text-slate-800 font-bold text-[10.5px] transition-all cursor-pointer inline-flex items-center gap-1 leading-none shadow-2xs"
-                        >
-                          Open
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => onSelectFile(file, 'decrypt')}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-800 font-bold text-[10.5px] transition-all cursor-pointer inline-flex items-center gap-1 leading-none shadow-2xs"
+                          >
+                            Open
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Download or Copy"
+                            onClick={(e) => {
+                              if (isLink) {
+                                handleCopyLink(e, file);
+                              } else if (file.is_passwordless) {
+                                triggerMaskedFileDownload(file.id, 'PWDLESS_PUBLIC', file.original_name);
+                              } else {
+                                onSelectFile(file, 'download');
+                              }
+                            }}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-blue-700 cursor-pointer"
+                          >
+                            {isLink ? <Copy className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                          </button>
+                          {canEditMeta && (
+                            <button
+                              type="button"
+                              aria-label="Edit Tags & Color"
+                              onClick={() => setEditingFile(file)}
+                              className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label="Report Note"
+                            onClick={() => setReportingFile(file)}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-700 cursor-pointer"
+                          >
+                            <Flag className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={isAdmin ? 'Purge Record' : 'Delete Note'}
+                            onClick={() => onSelectFile(file, 'delete')}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1333,6 +1470,18 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
           </div>
         </div>
       )}
+
+      {/* Post-Upload Edit Tags / Color / TTL Modal */}
+      <EditNoteMetaModal
+        file={editingFile}
+        isSuperuser={isSuperuser}
+        isAdmin={isAdmin}
+        onClose={() => setEditingFile(null)}
+        onSaved={onRefresh}
+      />
+
+      {/* Student / Staff Issue Report Modal */}
+      <ReportNoteModal file={reportingFile} onClose={() => setReportingFile(null)} />
     </div>
   );
 };

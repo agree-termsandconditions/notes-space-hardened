@@ -34,7 +34,8 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   onClose,
   onUploadSuccess,
   isLoggedIn = false,
-  currentUser = 'Dr. Meera Nair',
+  isSuperuser = false,
+  currentUser = 'Faculty Member',
   userDepartment = 'Science',
   onLogin,
 }) => {
@@ -65,13 +66,16 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   const [linkProtection, setLinkProtection] = useState<'pin' | 'public'>('public');
   const [linkPin, setLinkPin] = useState('');
 
+  // Retention / TTL Preset State (Superusers & Admins may toggle Term Pin)
+  const [ttlHours, setTtlHours] = useState<number>(48);
+  const [isPinned, setIsPinned] = useState<boolean>(false);
+
   // Academic Tagging State (Subject/Dept required, Class & Section optional)
-  // Neither Class nor Section is preselected by default
   const [subjectTag, setSubjectTag] = useState<string>(normalizedUserDept);
   const [gradeTag, setGradeTag] = useState<string>('');
   const [sectionTag, setSectionTag] = useState<string>('');
   const [allowedExtList, setAllowedExtList] = useState<string[]>([
-    'CSV', 'DOC', 'DOCX', 'ENC', 'JPEG', 'JPG', 'MP3', 'MP4', 'PDF', 'PEM', 'PNG', 'PPTX', 'TXT', 'WAV', 'XLS', 'XLSX', 'ZIP'
+    'CSV', 'DOC', 'DOCX', 'GIF', 'JPEG', 'JPG', 'MD', 'MP3', 'MP4', 'PDF', 'PNG', 'PPTX', 'TXT', 'WAV', 'XLS', 'XLSX', 'ZIP'
   ]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -103,6 +107,8 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       setLinkTitle('');
       setLinkDesc('');
       setLinkPin('');
+      setTtlHours(48);
+      setIsPinned(false);
       setStatusMessage(null);
     }
   }, [isOpen, normalizedUserDept]);
@@ -366,12 +372,14 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
             tags: finalTags,
             is_passwordless: noteProtection === 'public',
             pin: noteProtection === 'pin' ? notePin : '',
+            ttl_hours: isPinned ? 0 : ttlHours,
+            is_pinned: isPinned,
           }),
         });
 
         const data = await res.json();
         if (data.success) {
-          setStatusMessage({ type: 'success', text: 'Study note pinned to board! Auto-purges in 48 hours.' });
+          setStatusMessage({ type: 'success', text: isPinned ? 'Study note pinned permanently for term!' : 'Study note pinned cleanly to board!' });
           onUploadSuccess();
           setTimeout(() => onClose(), 500);
         } else {
@@ -414,6 +422,8 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
         formData.append('department', finalDept);
         formData.append('uploader_name', currentUser);
         formData.append('tags', JSON.stringify(finalTags));
+        formData.append('ttl_hours', String(isPinned ? 0 : ttlHours));
+        formData.append('is_pinned', isPinned ? 'true' : 'false');
 
         const res = await apiFetch('/api/upload', {
           method: 'POST',
@@ -422,7 +432,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
 
         const data = await res.json();
         if (data.success) {
-          setStatusMessage({ type: 'success', text: 'Document published! Auto-purges in 48 hours.' });
+          setStatusMessage({ type: 'success', text: isPinned ? 'Document pinned permanently for term!' : 'Document encrypted & published cleanly!' });
           onUploadSuccess();
           setTimeout(() => onClose(), 500);
         } else {
@@ -455,6 +465,8 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
           is_passwordless: linkProtection === 'public',
           pin: linkProtection === 'pin' ? linkPin : '',
           uploader: currentUser,
+          ttl_hours: isPinned ? 0 : ttlHours,
+          is_pinned: isPinned,
         };
 
         const res = await apiFetch('/api/links', {
@@ -467,7 +479,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
 
         const data = await res.json();
         if (data.success) {
-          setStatusMessage({ type: 'success', text: 'Web link pinned! Auto-purges in 48 hours.' });
+          setStatusMessage({ type: 'success', text: isPinned ? 'Web link pinned permanently for term!' : 'Web link pinned cleanly!' });
           onUploadSuccess();
           setTimeout(() => onClose(), 500);
         } else {
@@ -490,7 +502,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-fadeIn overflow-y-auto"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-fadeIn overflow-y-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isSubmitting) onClose();
       }}
@@ -853,6 +865,43 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                     <strong className="text-slate-900">{shortcutExample1}</strong>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            {/* RETENTION / AUTO-PURGE PRESET */}
+            <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-700">Retention Duration</span>
+                <span className="text-[10px] text-slate-500">
+                  {isSuperuser ? 'Superusers & Admins may Term-Pin notes' : 'Default: 48 hours'}
+                </span>
+              </div>
+              <div className={`grid gap-1.5 ${isSuperuser ? 'grid-cols-4' : 'grid-cols-3'}`}>
+                {[
+                  { label: '48 Hours', hours: 48, pinned: false },
+                  { label: '7 Days', hours: 168, pinned: false },
+                  { label: '30 Days', hours: 720, pinned: false },
+                  ...(isSuperuser ? [{ label: 'Term Pin', hours: 0, pinned: true }] : []),
+                ].map((opt) => {
+                  const selected = opt.pinned ? isPinned : !isPinned && ttlHours === opt.hours;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        setIsPinned(opt.pinned);
+                        setTtlHours(opt.hours);
+                      }}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                        selected
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

@@ -1,8 +1,18 @@
-// Reliable API fetch wrapper that attaches session tokens and active user context without mutating window.fetch
+// Reliable API fetch wrapper that relies on HttpOnly session cookies plus optional in-memory bearer token
+let inMemorySessionToken: string | null = null;
+
+export function setInMemorySessionToken(token: string | null): void {
+  inMemorySessionToken = token ? String(token).trim() : null;
+}
+
+export function getInMemorySessionToken(): string | null {
+  return inMemorySessionToken;
+}
+
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
   try {
-    const token = localStorage.getItem('vault_session_token');
+    const token = inMemorySessionToken || sessionStorage.getItem('vault_session_token');
     if (token) {
       if (!headers.has('x-session-token')) {
         headers.set('x-session-token', token);
@@ -11,21 +21,12 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         headers.set('Authorization', `Bearer ${token}`);
       }
     }
-    const loggedIn = localStorage.getItem('vault_logged_in');
-    const currentUser = localStorage.getItem('vault_current_user');
-    const isAdmin = localStorage.getItem('vault_is_admin');
-    const isMasterAdmin = localStorage.getItem('vault_is_master_admin');
-    if (loggedIn === 'true') {
-      headers.set('x-vault-logged-in', 'true');
-      if (currentUser) headers.set('x-vault-user', currentUser);
-      if (isAdmin) headers.set('x-vault-is-admin', isAdmin);
-      if (isMasterAdmin) headers.set('x-vault-is-master-admin', isMasterAdmin);
-    }
   } catch {
     // Ignore storage read errors in restricted contexts
   }
   return window.fetch(input, {
     ...init,
+    credentials: 'same-origin',
     headers,
   });
 }
