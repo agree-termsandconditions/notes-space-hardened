@@ -473,7 +473,7 @@ export default function App() {
       </div>
 
       {/* ================= COMPACT MODERN FOOTER ================= */}
-      <footer className="w-full py-2.5 mt-auto bg-[#FFF6EB]/90 backdrop-blur-md border-t border-[#EEDEC8] shrink-0 z-10 transition-colors">
+      <footer className="w-full py-2.5 mt-auto bg-[#FFF6EB]/90 backdrop-blur-md border-t border-[#EEDEC8] shrink-0 z-[34] relative transition-colors">
         <div className="max-w-[1440px] mx-auto w-full px-3.5 sm:px-5 lg:px-8 flex items-center justify-center sm:justify-start text-[10.5px] sm:text-[11px]">
           <span className="text-[#6B5E52] font-medium">
             Designed &amp; Built by{' '}

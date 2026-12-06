@@ -62,17 +62,23 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
               ctx.clearRect(0, 0, w, h);
               ctx.beginPath();
               ctx.fillStyle = color;
+              ctx.strokeStyle = 'rgba(125, 179, 226, 0.78)';
+              ctx.lineWidth = 0.9;
               for (let i = 0; i < flakes.length; i++) {
                 const f = flakes[i];
                 f.y += f.s;
+                f.x += Math.sin(f.y * 0.015) * 0.28;
                 if (f.y > h) {
                   f.y = -6;
                   f.x = Math.random() * w;
                 }
+                if (f.x > w) f.x = 0;
+                if (f.x < 0) f.x = w;
                 ctx.moveTo(f.x + f.r, f.y);
                 ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
               }
               ctx.fill();
+              ctx.stroke();
             }
             snowAnimFrame = requestAnimationFrame(loopSnow);
           };
