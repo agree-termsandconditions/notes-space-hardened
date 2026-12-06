@@ -274,13 +274,43 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
         />
       )}
 
-      {/* 5. Running Santa Canvas Above Footer Snowline */}
+      {/* 5. Running Santa Sleigh & Reindeer Above Footer Snowline */}
       {ambient && ambient.runningSanta && (
-        <canvas
-          ref={santaCanvasRef}
+        <div
           aria-hidden="true"
-          className="ww-overlay fixed bottom-[16px] left-0 w-full h-[70px] z-[32]"
-        />
+          className="ww-overlay fixed bottom-[18px] left-0 pointer-events-none z-[35] santa-ground-runner"
+        >
+          <svg className="w-48 h-14 sm:w-56 sm:h-16 drop-shadow-sm overflow-visible" viewBox="0 0 210 52" fill="none">
+            <ellipse cx="52" cy="48" rx="40" ry="2.5" fill="#94a3b8" opacity="0.4" />
+            <ellipse cx="132" cy="48" rx="16" ry="2" fill="#94a3b8" opacity="0.35" />
+            <ellipse cx="172" cy="48" rx="16" ry="2" fill="#94a3b8" opacity="0.35" />
+            <path d="M12 47 H76 C84 47 89 42 87 36.5 C86 34 82.5 34.5 83.5 37 C84.5 39 81 42 75 42" stroke="#f59e0b" strokeWidth="2.5" strokeLinecap="round" fill="none" />
+            <path d="M26 41 V47 M46 41 V47 M66 41 V47" stroke="#b45309" strokeWidth="2" strokeLinecap="round" />
+            <path d="M17 31 C15 22 22 16 29 18 C35 19 37 25 35 31 Z" fill="#15803d" />
+            <path d="M14 27 C13 36 21 41 34 41 H68 C76 41 80 36 79 29 C75 29 73 32 69 32 H55 C50 32 46 27 39 27 C31 27 25 31 18 27 Z" fill="#b91c1c" />
+            <path d="M15 27.5 C24 31 31 27 39 27 C46 27 50 32 55 32 H69 C73 32 75 29 78.5 29" stroke="#fde047" strokeWidth="1.7" strokeLinecap="round" fill="none" />
+            <path d="M44 31 C44 23 48 19 53.5 19 C59 19 62 23 62 31 Z" fill="#dc2626" />
+            <path d="M53.5 19 V31" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" />
+            <circle cx="53.5" cy="14" r="3.8" fill="#fed7aa" />
+            <path d="M49.5 14.5 C49 19.5 52.5 22.5 55.5 21.5 C58 20.5 58.5 16.5 57.2 14.5 C55.5 15.8 52 15.8 49.5 14.5 Z" fill="#ffffff" />
+            <path d="M49.5 11.5 C50 6.5 55.5 5.5 58 9.5 C59.5 11.5 61 12 62 11.5 C60.5 13.5 57.5 13.2 56.5 11.5 Z" fill="#dc2626" />
+            <rect x="49" y="10.2" width="8.8" height="2.6" rx="1.3" fill="#ffffff" />
+            <circle cx="62.4" cy="11.5" r="1.7" fill="#ffffff" />
+            <path d="M66 25 Q95 31 124 27.5" stroke="#b45309" strokeWidth="1.2" fill="none" />
+            <path d="M137 27.5 Q152 30 165 27" stroke="#b45309" strokeWidth="1.2" fill="none" />
+            <path d="M123 34 L121.5 46 M125.5 34 L124 46 M136.5 34 L138.5 46 M139 34 L141 46" stroke="#78350f" strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M120 31 C120 27 125 26 131 26.5 C136 27 141 26 142 30.5 C142.5 34.5 137 36 131 35.8 C124.5 35.6 120 34.5 120 31 Z" fill="#78350f" />
+            <path d="M137.5 28.5 C139 24.5 141 21.5 143 20.5 L145.5 23.5 C143.5 26 142 29.5 140.5 31.5 Z" fill="#78350f" />
+            <path d="M142 19.5 C144 18.5 148.5 19.5 149.5 21.2 C150 22.4 148.5 23.5 146 23.3 L142.5 22.8 Z" fill="#92400e" />
+            <path d="M142.5 18.8 L140.5 12.5 M144 18.8 L146 12.2" stroke="#d97706" strokeWidth="1.3" strokeLinecap="round" />
+            <path d="M163 33.5 L161.5 46 M165.5 33.5 L164 46 M176.5 33.5 L178.5 46 M179 33.5 L181 46" stroke="#92400e" strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M160 30.5 C160 26.5 165 25.5 171 26 C176 26.5 181 25.5 182 30 C182.5 34 177 35.5 171 35.3 C164.5 35.1 160 34 160 30.5 Z" fill="#92400e" />
+            <path d="M177.5 28 C179 24 181 21 183 20 L185.5 23 C183.5 25.5 182 29 180.5 31 Z" fill="#92400e" />
+            <path d="M182 19 C184 18 188.5 19 189.5 20.7 C190 21.9 188.5 23 186 22.8 L182.5 22.3 Z" fill="#b45309" />
+            <circle cx="190" cy="20.6" r="1.8" fill="#ef4444" />
+            <path d="M182.5 18.3 L180.5 12 M184 18.3 L186 11.7" stroke="#d97706" strokeWidth="1.3" strokeLinecap="round" />
+          </svg>
+        </div>
       )}
 
       {/* 6. Bottom-Left Corner Scene (Christmas tree + snowman + gifts) */}

@@ -200,6 +200,15 @@
   box-shadow: none !important;
 }
 
+@keyframes santaGroundRun {
+  0% { transform: translateX(-220px); }
+  100% { transform: translateX(calc(100vw + 220px)); }
+}
+
+.santa-ground-runner {
+  animation: santaGroundRun 32s linear infinite;
+}
+
 /* Compact screens & 972x654 / 1024x768 Projector screens - Comfortable balanced padding */
 @media screen and (min-width: 840px) and (max-width: 1119px) {
   .sticky-card {
