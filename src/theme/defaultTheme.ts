@@ -33,7 +33,7 @@ export const SERIAL_LIGHTS_FILTERBAR_SVG = (() => {
       `<path d="M${(x - 2.1).toFixed(1)},${(y + 6.5).toFixed(1)} Q${(x - 2.5).toFixed(1)},${(y + 9.8).toFixed(1)} ${(x - 1.4).toFixed(1)},${(y + 12.6).toFixed(1)}" stroke="#ffffff" stroke-width="0.7" stroke-linecap="round" fill="none" opacity="0.5"/>` +
       `</g>`;
   }).join('');
-  return `<svg viewBox="0 0 1200 44" preserveAspectRatio="xMidYMin slice" style="width:100%;height:44px;display:block;overflow:visible;"><path d="M0,2 Q100,18 200,2 Q300,18 400,2 Q500,18 600,2 Q700,18 800,2 Q900,18 1000,2 Q1100,18 1200,2" stroke="#292524" stroke-width="1.6" fill="none"/>${bulbs}</svg>`;
+  return `<svg viewBox="0 0 1200 44" preserveAspectRatio="none" style="width:100%;height:44px;display:block;overflow:visible;"><path d="M0,2 Q100,18 200,2 Q300,18 400,2 Q500,18 600,2 Q700,18 800,2 Q900,18 1000,2 Q1100,18 1200,2" stroke="#292524" stroke-width="1.6" fill="none"/>${bulbs}</svg>`;
 })();
 
 export const SNOWBANK_FOOTER_SVG = `<svg viewBox="0 0 1440 84" preserveAspectRatio="none" style="width:100%;height:100%;display:block;"><path d="M0,44 C220,24 410,56 670,34 C910,14 1140,52 1440,32 L1440,84 L0,84 Z" fill="#e0f2fe"/><path d="M0,52 C160,36 330,62 540,48 C760,34 960,62 1190,44 C1310,35 1385,44 1440,50 L1440,84 L0,84 Z" fill="#ffffff" stroke="#bae6fd" stroke-width="1.2"/></svg>`;

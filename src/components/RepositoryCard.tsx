@@ -949,7 +949,7 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
       {activeTheme?.filterBar?.bottomDecorationSvg && (
         <div
           aria-hidden="true"
-          className="w-full pointer-events-none select-none overflow-hidden -mt-1 mb-1"
+          className="w-full pointer-events-none select-none overflow-visible -mt-1 mb-1"
           style={{
             height: activeTheme.filterBar.bottomDecorationHeight
               ? `${Math.min(Math.max(Number(activeTheme.filterBar.bottomDecorationHeight), 12), 96)}px`
