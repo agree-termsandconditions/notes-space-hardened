@@ -21,6 +21,7 @@ import { apiFetch } from '../utils/apiFetch';
 import { sanitizeSvgMarkup, sanitizeCssColorValue } from '../utils/svgSanitizer';
 import { EditNoteMetaModal } from './EditNoteMetaModal';
 import { ReportNoteModal } from './ReportNoteModal';
+import { EmptyBoardHero } from './EmptyBoardHero';
 import {
   Clock,
   Search,
@@ -927,32 +928,7 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
           </button>
         </div>
       ) : filteredFiles.length === 0 && !isFiltering ? (
-        <div className="text-center py-12 text-slate-500 text-xs space-y-3 flex flex-col items-center">
-          <div className="w-14 h-14 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700">
-            <FolderOpen className="w-7 h-7" />
-          </div>
-          <p className="text-slate-900 font-bold text-sm">No notes pinned yet</p>
-          <p className="text-slate-500">Pin your first study note or share a website link to get started.</p>
-          {onOpenUpload && (
-            <div className="pt-4 w-full max-w-[210px]">
-              <div
-                onClick={onOpenUpload}
-                className="sticky-card border-2 border-dashed border-blue-400/90 bg-white hover:bg-white flex flex-col items-center justify-center p-4 text-center cursor-pointer group mx-auto relative overflow-visible min-w-0"
-              >
-                <StickedTape isEven={true} />
-                <div className="w-10 h-10 rounded-2xl bg-blue-50 group-hover:bg-blue-100 text-blue-700 flex items-center justify-center mb-2 transition-transform duration-200 group-hover:scale-110 border border-blue-200/80 opacity-100">
-                  <FilePlus className="w-5.5 h-5.5 text-blue-700" />
-                </div>
-                <p className="font-hand font-bold text-slate-950 text-[18px] leading-tight mb-1 group-hover:text-blue-700 transition-colors">
-                  Pin New Note
-                </p>
-                <p className="text-[11px] text-slate-600 font-medium max-w-[145px] leading-snug">
-                  Write a quick study note, upload docs, or share a web link
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
+        <EmptyBoardHero onOpenUpload={onOpenUpload} />
       ) : filteredFiles.length === 0 && isFiltering ? (
         <div className="text-center py-16 text-slate-500 text-xs space-y-3 flex flex-col items-center bg-white/70 rounded-2xl border border-slate-200/80">
           <div className="w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">

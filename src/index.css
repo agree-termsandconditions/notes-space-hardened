@@ -50,23 +50,23 @@
   }
 }
 
-/* Clean light graph-paper canvas background */
+/* Warm cream modboard grid background */
 .classroom-dots {
-  background-color: #f8f9fb;
+  background-color: #FFF6EB;
   background-image:
-    linear-gradient(90deg, rgba(10, 10, 10, 0.032) 1.5px, transparent 1.5px),
-    linear-gradient(rgba(10, 10, 10, 0.032) 1.5px, transparent 1.5px);
-  background-size: 28.33px 25px;
+    linear-gradient(90deg, rgba(17, 18, 18, 0.05) 1px, transparent 1px),
+    linear-gradient(rgba(17, 18, 18, 0.05) 1px, transparent 1px);
+  background-size: 72px 72px;
 }
 
 /* High-Contrast Daylight Accessibility Mode (background only; notes keep paper-light border) */
 .high-contrast-light,
 .high-contrast-light.classroom-dots {
-  background-color: #f8f9fb !important;
+  background-color: #FFF6EB !important;
   background-image:
-    linear-gradient(90deg, rgba(10, 10, 10, 0.032) 1.5px, transparent 1.5px),
-    linear-gradient(rgba(10, 10, 10, 0.032) 1.5px, transparent 1.5px) !important;
-  background-size: 28.33px 25px !important;
+    linear-gradient(90deg, rgba(17, 18, 18, 0.05) 1px, transparent 1px),
+    linear-gradient(rgba(17, 18, 18, 0.05) 1px, transparent 1px) !important;
+  background-size: 72px 72px !important;
   color: #020617 !important;
 }
 
