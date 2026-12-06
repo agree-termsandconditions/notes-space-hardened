@@ -4,19 +4,15 @@ export const STRING_LIGHTS_SVG = `<svg viewBox="0 0 1440 72" preserveAspectRatio
 
 export const SERIAL_LIGHTS_FILTERBAR_SVG = (() => {
   const palette = [
-    { name: 'ruby', hex: '#e11d48', mid: '#fb7185' },
-    { name: 'emerald', hex: '#10b981', mid: '#6ee7b7' },
-    { name: 'amber', hex: '#f59e0b', mid: '#fcd34d' },
-    { name: 'sapphire', hex: '#2563eb', mid: '#60a5fa' },
-    { name: 'magenta', hex: '#db2777', mid: '#f472b6' },
-    { name: 'cyan', hex: '#06b6d4', mid: '#67e8f9' },
-    { name: 'tangerine', hex: '#ea580c', mid: '#fb923c' },
-    { name: 'amethyst', hex: '#7c3aed', mid: '#a78bfa' },
+    { hex: '#e11d48', mid: '#fb7185' },
+    { hex: '#10b981', mid: '#6ee7b7' },
+    { hex: '#f59e0b', mid: '#fcd34d' },
+    { hex: '#2563eb', mid: '#60a5fa' },
+    { hex: '#db2777', mid: '#f472b6' },
+    { hex: '#06b6d4', mid: '#67e8f9' },
+    { hex: '#ea580c', mid: '#fb923c' },
+    { hex: '#7c3aed', mid: '#a78bfa' },
   ];
-  const defs = palette.map(c =>
-    `<radialGradient id="fb-halo-${c.name}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${c.hex}" stop-opacity="0.62"/><stop offset="45%" stop-color="${c.hex}" stop-opacity="0.24"/><stop offset="100%" stop-color="${c.hex}" stop-opacity="0"/></radialGradient>` +
-    `<linearGradient id="fb-glass-${c.name}" x1="25%" y1="15%" x2="80%" y2="90%"><stop offset="0%" stop-color="${c.mid}" stop-opacity="0.95"/><stop offset="55%" stop-color="${c.hex}" stop-opacity="0.92"/><stop offset="100%" stop-color="${c.hex}" stop-opacity="1"/></linearGradient>`
-  ).join('');
   const bulbs = Array.from({ length: 24 }, (_, i) => {
     const x = +(25 + i * ((1200 - 50) / 23)).toFixed(1);
     const phase = (x % 200) / 200;
@@ -27,15 +23,16 @@ export const SERIAL_LIGHTS_FILTERBAR_SVG = (() => {
     const bulbTip = +(y + 17.5).toFixed(1);
     const bulbMidY = +(y + 11.5).toFixed(1);
     return `<g style="color:${c.hex};animation:wwBulbGlow 1.05s ${delay}s ease-in-out infinite;">` +
-      `<circle cx="${x}" cy="${bulbMidY}" r="16" fill="url(#fb-halo-${c.name})"/>` +
+      `<circle cx="${x}" cy="${bulbMidY}" r="13" fill="${c.hex}" fill-opacity="0.22"/>` +
+      `<circle cx="${x}" cy="${bulbMidY}" r="7.5" fill="${c.mid}" fill-opacity="0.38"/>` +
       `<rect x="${(x - 2.3).toFixed(1)}" y="${y}" width="4.6" height="3.2" rx="0.9" fill="#1e293b"/>` +
       `<rect x="${(x - 2.8).toFixed(1)}" y="${(y + 2.8).toFixed(1)}" width="5.6" height="1.6" rx="0.6" fill="#334155"/>` +
-      `<path d="M${(x - 2.2).toFixed(1)},${bulbTop} C${(x - 4.8).toFixed(1)},${(y + 7.2).toFixed(1)} ${(x - 4.6).toFixed(1)},${(y + 13.5).toFixed(1)} ${x},${bulbTip} C${(x + 4.6).toFixed(1)},${(y + 13.5).toFixed(1)} ${(x + 4.8).toFixed(1)},${(y + 7.2).toFixed(1)} ${(x + 2.2).toFixed(1)},${bulbTop} Z" fill="url(#fb-glass-${c.name})" stroke="${c.hex}" stroke-width="0.6"/>` +
-      `<path d="M${(x - 0.9).toFixed(1)},${(bulbTop + 1.5).toFixed(1)} L${(x - 0.6).toFixed(1)},${(y + 9.2).toFixed(1)} Q${x},${(y + 10.6).toFixed(1)} ${(x + 0.6).toFixed(1)},${(y + 9.2).toFixed(1)} L${(x + 0.9).toFixed(1)},${(bulbTop + 1.5).toFixed(1)}" stroke="#fef3c7" stroke-width="0.85" stroke-linecap="round" fill="none" opacity="0.85"/>` +
-      `<path d="M${(x - 2.1).toFixed(1)},${(y + 6.5).toFixed(1)} Q${(x - 2.5).toFixed(1)},${(y + 9.8).toFixed(1)} ${(x - 1.4).toFixed(1)},${(y + 12.6).toFixed(1)}" stroke="#ffffff" stroke-width="0.7" stroke-linecap="round" fill="none" opacity="0.45"/>` +
+      `<path d="M${(x - 2.2).toFixed(1)},${bulbTop} C${(x - 4.8).toFixed(1)},${(y + 7.2).toFixed(1)} ${(x - 4.6).toFixed(1)},${(y + 13.5).toFixed(1)} ${x},${bulbTip} C${(x + 4.6).toFixed(1)},${(y + 13.5).toFixed(1)} ${(x + 4.8).toFixed(1)},${(y + 7.2).toFixed(1)} ${(x + 2.2).toFixed(1)},${bulbTop} Z" fill="${c.hex}" fill-opacity="0.94" stroke="${c.mid}" stroke-width="0.6"/>` +
+      `<path d="M${(x - 0.9).toFixed(1)},${(bulbTop + 1.5).toFixed(1)} L${(x - 0.6).toFixed(1)},${(y + 9.2).toFixed(1)} Q${x},${(y + 10.6).toFixed(1)} ${(x + 0.6).toFixed(1)},${(y + 9.2).toFixed(1)} L${(x + 0.9).toFixed(1)},${(bulbTop + 1.5).toFixed(1)}" stroke="#fef3c7" stroke-width="0.85" stroke-linecap="round" fill="none" opacity="0.9"/>` +
+      `<path d="M${(x - 2.1).toFixed(1)},${(y + 6.5).toFixed(1)} Q${(x - 2.5).toFixed(1)},${(y + 9.8).toFixed(1)} ${(x - 1.4).toFixed(1)},${(y + 12.6).toFixed(1)}" stroke="#ffffff" stroke-width="0.7" stroke-linecap="round" fill="none" opacity="0.5"/>` +
       `</g>`;
   }).join('');
-  return `<svg viewBox="0 0 1200 44" preserveAspectRatio="xMidYMin slice" style="width:100%;height:44px;display:block;overflow:visible;"><defs>${defs}</defs><path d="M0,2 Q100,18 200,2 Q300,18 400,2 Q500,18 600,2 Q700,18 800,2 Q900,18 1000,2 Q1100,18 1200,2" stroke="#292524" stroke-width="1.6" fill="none"/>${bulbs}</svg>`;
+  return `<svg viewBox="0 0 1200 44" preserveAspectRatio="xMidYMin slice" style="width:100%;height:44px;display:block;overflow:visible;"><path d="M0,2 Q100,18 200,2 Q300,18 400,2 Q500,18 600,2 Q700,18 800,2 Q900,18 1000,2 Q1100,18 1200,2" stroke="#292524" stroke-width="1.6" fill="none"/>${bulbs}</svg>`;
 })();
 
 export const SNOWBANK_FOOTER_SVG = `<svg viewBox="0 0 1440 84" preserveAspectRatio="none" style="width:100%;height:100%;display:block;"><path d="M0,44 C220,24 410,56 670,34 C910,14 1140,52 1440,32 L1440,84 L0,84 Z" fill="#e0f2fe"/><path d="M0,52 C160,36 330,62 540,48 C760,34 960,62 1190,44 C1310,35 1385,44 1440,50 L1440,84 L0,84 Z" fill="#ffffff" stroke="#bae6fd" stroke-width="1.2"/></svg>`;
