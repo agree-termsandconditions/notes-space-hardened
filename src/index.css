@@ -288,6 +288,33 @@
   animation: runLowerKnee 0.68s linear infinite -0.34s;
 }
 
+@keyframes bulbBlink1 {
+  0%, 100% {
+    opacity: 1;
+    filter: drop-shadow(0 2px 5px currentColor) drop-shadow(0 0 12px currentColor) saturate(1.25);
+  }
+  50% {
+    opacity: 0.34;
+    filter: drop-shadow(0 0 1px currentColor) brightness(0.75);
+  }
+}
+@keyframes bulbBlink2 {
+  0%, 100% {
+    opacity: 0.34;
+    filter: drop-shadow(0 0 1px currentColor) brightness(0.75);
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 2px 5px currentColor) drop-shadow(0 0 12px currentColor) saturate(1.25);
+  }
+}
+.bulb-odd {
+  animation: bulbBlink1 1.05s ease-in-out infinite;
+}
+.bulb-even {
+  animation: bulbBlink2 1.05s ease-in-out infinite;
+}
+
 /* Compact screens & 972x654 / 1024x768 Projector screens - Comfortable balanced padding */
 @media screen and (min-width: 840px) and (max-width: 1119px) {
   .sticky-card {

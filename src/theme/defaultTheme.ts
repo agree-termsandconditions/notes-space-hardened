@@ -18,11 +18,12 @@ export const SERIAL_LIGHTS_FILTERBAR_SVG = (() => {
     const phase = (x % 200) / 200;
     const y = +(2 + Math.sin(phase * Math.PI) * 9).toFixed(1);
     const c = palette[i % palette.length];
-    const delay = ((i % 4) * 0.22).toFixed(2);
+    const animClass = i % 2 === 0 ? 'bulb-even' : 'bulb-odd';
+    const delay = ((i % 4) * 0.13).toFixed(2);
     const bulbTop = +(y + 4).toFixed(1);
     const bulbTip = +(y + 17.5).toFixed(1);
     const bulbMidY = +(y + 11.5).toFixed(1);
-    return `<g style="color:${c.hex};animation:wwBulbGlow 1.05s ${delay}s ease-in-out infinite;">` +
+    return `<g class="${animClass}" style="color:${c.hex};animation-delay:${delay}s;">` +
       `<circle cx="${x}" cy="${bulbMidY}" r="13" fill="${c.hex}" fill-opacity="0.22"/>` +
       `<circle cx="${x}" cy="${bulbMidY}" r="7.5" fill="${c.mid}" fill-opacity="0.38"/>` +
       `<rect x="${(x - 2.3).toFixed(1)}" y="${y}" width="4.6" height="3.2" rx="0.9" fill="#1e293b"/>` +
