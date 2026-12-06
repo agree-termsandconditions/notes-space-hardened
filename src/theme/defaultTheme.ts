@@ -1,11 +1,13 @@
 import { SiteTheme } from '../types';
 
-export const STRING_LIGHTS_SVG = `<svg viewBox="0 0 1440 26" preserveAspectRatio="none" style="width:100%;height:100%;display:block;"><path d="M0,4 Q36,16 72,4 T144,4 T216,4 T288,4 T360,4 T432,4 T504,4 T576,4 T648,4 T720,4 T792,4 T864,4 T936,4 T1008,4 T1080,4 T1152,4 T1224,4 T1296,4 T1368,4 T1440,4" fill="none" stroke="#1e293b" stroke-width="1.6"/>${Array.from({ length: 28 }, (_, i) => {
-  const colors = ["#ef4444", "#fbbf24", "#22c55e", "#38bdf8", "#f472b6"];
+export const STRING_LIGHTS_SVG = `<svg viewBox="0 0 1440 72" preserveAspectRatio="none" style="width:100%;height:72px;display:block;overflow:visible;"><g stroke="#fbbf24" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="28" y1="0" x2="28" y2="38" stroke="#fde68a" stroke-width="1.2"/><polygon points="28,38 31,45 38,46 33,51 34,58 28,54 22,58 23,51 18,46 25,45" fill="#fef08a" stroke="#f59e0b" stroke-width="1.2"/><line x1="74" y1="0" x2="74" y2="30" stroke="#fde68a" stroke-width="1.2"/><path d="M74 30 L64 46 L70 46 L61 60 L87 60 L78 46 L84 46 Z" fill="#fef3c7" fill-opacity="0.3" stroke="#fbbf24" stroke-width="1.6"/><line x1="122" y1="0" x2="122" y2="42" stroke="#fde68a" stroke-width="1.2"/><path d="M122 42 C116 42 114 52 111 58 L133 58 C130 52 128 42 122 42 Z" fill="#fef3c7" fill-opacity="0.3" stroke="#fbbf24" stroke-width="1.6"/><circle cx="122" cy="60" r="2.2" fill="#fde047"/><line x1="1318" y1="0" x2="1318" y2="42" stroke="#fde68a" stroke-width="1.2"/><path d="M1318 42 C1312 42 1310 52 1307 58 L1329 58 C1326 52 1324 42 1318 42 Z" fill="#fef3c7" fill-opacity="0.3" stroke="#fbbf24" stroke-width="1.6"/><circle cx="1318" cy="60" r="2.2" fill="#fde047"/><line x1="1366" y1="0" x2="1366" y2="30" stroke="#fde68a" stroke-width="1.2"/><path d="M1366 30 L1356 46 L1362 46 L1353 60 L1379 60 L1370 46 L1376 46 Z" fill="#fef3c7" fill-opacity="0.3" stroke="#fbbf24" stroke-width="1.6"/><line x1="1412" y1="0" x2="1412" y2="38" stroke="#fde68a" stroke-width="1.2"/><polygon points="1412,38 1415,45 1422,46 1417,51 1418,58 1412,54 1406,58 1407,51 1402,46 1409,45" fill="#fef08a" stroke="#f59e0b" stroke-width="1.2"/></g></svg>`;
+
+export const SERIAL_LIGHTS_FILTERBAR_SVG = `<svg viewBox="0 0 1440 28" preserveAspectRatio="none" style="width:100%;height:100%;display:block;"><path d="M0,3 Q36,13 72,3 T144,3 T216,3 T288,3 T360,3 T432,3 T504,3 T576,3 T648,3 T720,3 T792,3 T864,3 T936,3 T1008,3 T1080,3 T1152,3 T1224,3 T1296,3 T1368,3 T1440,3" fill="none" stroke="#1e293b" stroke-width="1.5"/>${Array.from({ length: 28 }, (_, i) => {
+  const colors = ["#ef4444", "#3b82f6", "#f59e0b", "#22c55e"];
   const c = colors[i % colors.length];
   const x = i * 52 + 24;
-  const delay = (i % 5) * 0.35;
-  return `<circle cx="${x}" cy="13" r="4.2" fill="${c}" style="animation:wwBulbGlow 1.8s ${delay}s ease-in-out infinite;"/>`;
+  const delay = (i % 4) * 0.35;
+  return `<rect x="${x - 2}" y="7" width="4" height="3.5" rx="1" fill="#1e293b"/><path d="M${x},10 C${x - 4.2},14 ${x - 3.6},22 ${x},24 C${x + 3.6},22 ${x + 4.2},14 ${x},10 Z" fill="${c}" style="animation:wwBulbGlow 1.6s ${delay}s ease-in-out infinite;"/>`;
 }).join("")}</svg>`;
 
 export const SNOWBANK_FOOTER_SVG = `<svg viewBox="0 0 1440 84" preserveAspectRatio="none" style="width:100%;height:100%;display:block;"><path d="M0,44 C220,24 410,56 670,34 C910,14 1140,52 1440,32 L1440,84 L0,84 Z" fill="#e0f2fe"/><path d="M0,52 C160,36 330,62 540,48 C760,34 960,62 1190,44 C1310,35 1385,44 1440,50 L1440,84 L0,84 Z" fill="#ffffff" stroke="#bae6fd" stroke-width="1.2"/></svg>`;
@@ -30,6 +32,10 @@ export const WINTER_WONDERLAND_THEME: SiteTheme = {
     runnerHeight: 42,
     runnerAnimation: 'slide',
   },
+  filterBar: {
+    bottomDecorationHeight: 28,
+    bottomDecorationSvg: SERIAL_LIGHTS_FILTERBAR_SVG,
+  },
   footer: {
     blendHeight: 54,
     blendSvg: SNOWBANK_FOOTER_SVG,
@@ -41,7 +47,7 @@ export const WINTER_WONDERLAND_THEME: SiteTheme = {
   ambient: {
     type: 'snow',
     fallingSnow: true,
-    runningSanta: true,
+    runningSanta: false,
     festiveCursor: true,
     particleColor: 'rgba(255, 255, 255, 0.82)',
     particleCount: 55,
@@ -125,7 +131,7 @@ export const STARTER_THEME_TEMPLATE = {
   ambient: {
     type: 'snow',
     fallingSnow: true,
-    runningSanta: true,
+    runningSanta: false,
     festiveCursor: true,
     particleColor: 'rgba(255, 255, 255, 0.85)',
     particleCount: 55,
