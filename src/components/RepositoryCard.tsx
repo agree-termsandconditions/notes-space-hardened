@@ -82,6 +82,14 @@ const getAcademicTagsOnly = (file: VaultFile): string[] => {
   return [shortenTag((file.department || 'Sci').replace(/\s+/g, ''))];
 };
 
+const WASHI_PALETTE = ['#F07A64', '#9FDFC4', '#99C5F6', '#F9ED9C', '#DDD6FE', '#F5D4E7'];
+
+function getComplementaryTapeColor(cardHex: string, index: number): string {
+  const normalized = (cardHex || '').toUpperCase();
+  const candidates = WASHI_PALETTE.filter((c) => c.toUpperCase() !== normalized);
+  return candidates[index % candidates.length] || '#F07A64';
+}
+
 type WashiVariant = 'stripes' | 'checks' | 'stars' | 'kraft' | 'grid';
 
 interface StickedTapeProps {
@@ -1094,7 +1102,7 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                 {/* Sticked Adhesive Tape Strip (Patterned Washi Tape) */}
                 <StickedTape
                   variant={(['stripes', 'checks', 'stars', 'kraft'] as const)[index % 4]}
-                  accentColor={theme.hexCode}
+                  accentColor={getComplementaryTapeColor(theme.hexCode, index)}
                 />
 
                 {/* Top paper adhesive sheen */}
