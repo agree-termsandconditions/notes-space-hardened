@@ -219,6 +219,11 @@ export interface ThemeCardSkin {
   decorations?: ThemeCardSkinDecorations;
 }
 
+export interface ThemeFilterBarConfig {
+  bottomDecorationSvg?: string;
+  bottomDecorationHeight?: number;
+}
+
 export interface SiteTheme {
   id: string;
   name: string;
@@ -229,6 +234,7 @@ export interface SiteTheme {
   isBuiltIn?: boolean;
   mascotOverride?: string;
   navbar?: ThemeNavbarConfig;
+  filterBar?: ThemeFilterBarConfig;
   footer?: ThemeFooterConfig;
   corners?: ThemeCornersConfig;
   ambient?: ThemeAmbientConfig;

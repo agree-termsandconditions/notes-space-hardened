@@ -943,6 +943,22 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Optional Theme Decoration attached to bottom of Filter Bar (lights, flower/leaf garlands) */}
+        {activeTheme?.filterBar?.bottomDecorationSvg && (
+          <div
+            aria-hidden="true"
+            className="w-full pointer-events-none select-none overflow-hidden -mt-0.5"
+            style={{
+              height: activeTheme.filterBar.bottomDecorationHeight
+                ? `${Math.min(Math.max(Number(activeTheme.filterBar.bottomDecorationHeight), 12), 96)}px`
+                : '28px',
+            }}
+            dangerouslySetInnerHTML={{
+              __html: sanitizeSvgMarkup(activeTheme.filterBar.bottomDecorationSvg),
+            }}
+          />
+        )}
       </section>
 
       {/* ================= STICKY NOTE PINBOARD GRID ================= */}
