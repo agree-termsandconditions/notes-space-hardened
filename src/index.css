@@ -209,6 +209,65 @@
   animation: santaGroundRun 32s linear infinite;
 }
 
+@keyframes runLegFrontA {
+  0%   { transform: rotate(-34deg); }
+  25%  { transform: rotate(10deg) translateY(-1px); }
+  50%  { transform: rotate(32deg); }
+  75%  { transform: rotate(-6deg) translateY(-2px); }
+  100% { transform: rotate(-34deg); }
+}
+@keyframes runLegFrontB {
+  0%   { transform: rotate(32deg); }
+  25%  { transform: rotate(-6deg) translateY(-2px); }
+  50%  { transform: rotate(-34deg); }
+  75%  { transform: rotate(10deg) translateY(-1px); }
+  100% { transform: rotate(32deg); }
+}
+@keyframes runLegBackA {
+  0%   { transform: rotate(34deg); }
+  25%  { transform: rotate(-8deg) translateY(-1.8px); }
+  50%  { transform: rotate(-32deg); }
+  75%  { transform: rotate(8deg) translateY(-0.8px); }
+  100% { transform: rotate(34deg); }
+}
+@keyframes runLegBackB {
+  0%   { transform: rotate(-32deg); }
+  25%  { transform: rotate(8deg) translateY(-0.8px); }
+  50%  { transform: rotate(34deg); }
+  75%  { transform: rotate(-8deg) translateY(-1.8px); }
+  100% { transform: rotate(-32deg); }
+}
+@keyframes reindeerRunBody {
+  0%, 50%, 100% { transform: translateY(0px) rotate(1.2deg); }
+  25%, 75%      { transform: translateY(-0.8px) rotate(0deg); }
+}
+.reindeer-stride-1 {
+  animation: reindeerRunBody 0.68s linear infinite;
+}
+.reindeer-stride-2 {
+  animation: reindeerRunBody 0.68s linear infinite -0.34s;
+}
+.leg-front-a {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: runLegFrontA 0.68s linear infinite;
+}
+.leg-front-b {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: runLegFrontB 0.68s linear infinite;
+}
+.leg-back-a {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: runLegBackA 0.68s linear infinite;
+}
+.leg-back-b {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: runLegBackB 0.68s linear infinite;
+}
+
 /* Compact screens & 972x654 / 1024x768 Projector screens - Comfortable balanced padding */
 @media screen and (min-width: 840px) and (max-width: 1119px) {
   .sticky-card {
