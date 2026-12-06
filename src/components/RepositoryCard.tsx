@@ -989,16 +989,15 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
           {onOpenUpload && (
             <div
               onClick={onOpenUpload}
-              className="sticky-card pin-new-card border-2 border-dashed border-[#CBBBA8] hover:border-[#F07A64] bg-transparent flex flex-col items-center justify-center p-2.5 sm:p-3 text-center cursor-pointer group relative overflow-visible transition-colors"
+              className="sticky-card pin-new-card !rounded-2xl border-2 border-dashed border-slate-500/70 hover:border-blue-600 bg-transparent flex flex-col items-center justify-center p-2.5 sm:p-3 text-center cursor-pointer group relative overflow-visible transition-colors"
             >
-              <StickedTape variant="grid" />
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/75 group-hover:bg-[#FCEFD2] text-[#111212] group-hover:text-[#F07A64] flex items-center justify-center mb-1.5 transition-all duration-200 group-hover:scale-110 border border-[#E5D7C4]">
-                <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-100/85 group-hover:bg-blue-200/85 text-blue-600 flex items-center justify-center mb-1.5 transition-all duration-200 group-hover:scale-110">
+                <Plus className="w-5 h-5" />
               </div>
-              <p className="font-hand font-bold text-[#111212] text-[15px] min-[400px]:text-[15.5px] sm:text-[16px] min-[1025px]:text-[17.5px] xl:text-[18.5px] leading-tight mb-0.5 group-hover:text-[#F07A64] transition-colors">
+              <p className="font-hand font-bold text-[#111212] text-[15px] min-[400px]:text-[15.5px] sm:text-[16px] min-[1025px]:text-[17.5px] xl:text-[18.5px] leading-tight mb-0.5 group-hover:text-blue-700 transition-colors">
                 Pin New Note
               </p>
-              <p className="text-[8.5px] sm:text-[9.5px] text-[#6B5E52] font-medium max-w-[120px] sm:max-w-[130px] leading-tight">
+              <p className="text-[8.5px] sm:text-[9.5px] text-slate-600 font-medium max-w-[120px] sm:max-w-[130px] leading-tight">
                 Write a quick study note, upload docs, or share a web link
               </p>
             </div>
