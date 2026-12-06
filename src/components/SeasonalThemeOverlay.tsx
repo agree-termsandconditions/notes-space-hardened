@@ -327,6 +327,7 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
                   <path d="M139.7 46.3 H142.5" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" />
                 </g>
               </g>
+              <path d="M120 29.5 Q116.5 27.5 117.5 25.5 Q120 26.5 121 29 Z" fill="#fef3c7" />
               <path d="M120 31 C120 27 125 26 131 26.5 C136 27 141 26 142 30.5 C142.5 34.5 137 36 131 35.8 C124.5 35.6 120 34.5 120 31 Z" fill="#78350f" />
               <path d="M137.5 28.5 C139 24.5 141 21.5 143 20.5 L145.5 23.5 C143.5 26 142 29.5 140.5 31.5 Z" fill="#78350f" />
               <path d="M142 19.5 C144 18.5 148.5 19.5 149.5 21.2 C150 22.4 148.5 23.5 146 23.3 L142.5 22.8 Z" fill="#92400e" />
@@ -361,6 +362,7 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
                   <path d="M179.7 46.3 H182.5" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" />
                 </g>
               </g>
+              <path d="M160 29 Q156.5 27 157.5 25 Q160 26 161 28.5 Z" fill="#fef3c7" />
               <path d="M160 30.5 C160 26.5 165 25.5 171 26 C176 26.5 181 25.5 182 30 C182.5 34 177 35.5 171 35.3 C164.5 35.1 160 34 160 30.5 Z" fill="#92400e" />
               <path d="M177.5 28 C179 24 181 21 183 20 L185.5 23 C183.5 25.5 182 29 180.5 31 Z" fill="#92400e" />
               <path d="M182 19 C184 18 188.5 19 189.5 20.7 C190 21.9 188.5 23 186 22.8 L182.5 22.3 Z" fill="#b45309" />
