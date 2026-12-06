@@ -50,19 +50,23 @@
   }
 }
 
-/* High-contrast dot-grid classroom pinboard background by default */
+/* Clean light graph-paper canvas background */
 .classroom-dots {
-  background-color: #ffffff;
-  background-image: radial-gradient(#64748b 1.4px, transparent 1.4px);
-  background-size: 24px 24px;
+  background-color: #f8f9fb;
+  background-image:
+    linear-gradient(90deg, rgba(10, 10, 10, 0.032) 1.5px, transparent 1.5px),
+    linear-gradient(rgba(10, 10, 10, 0.032) 1.5px, transparent 1.5px);
+  background-size: 28.33px 25px;
 }
 
 /* High-Contrast Daylight Accessibility Mode (background only; notes keep paper-light border) */
 .high-contrast-light,
 .high-contrast-light.classroom-dots {
-  background-color: #ffffff !important;
-  background-image: radial-gradient(#64748b 1.4px, transparent 1.4px) !important;
-  background-size: 24px 24px !important;
+  background-color: #f8f9fb !important;
+  background-image:
+    linear-gradient(90deg, rgba(10, 10, 10, 0.032) 1.5px, transparent 1.5px),
+    linear-gradient(rgba(10, 10, 10, 0.032) 1.5px, transparent 1.5px) !important;
+  background-size: 28.33px 25px !important;
   color: #020617 !important;
 }
 
