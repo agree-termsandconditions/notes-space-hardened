@@ -189,6 +189,13 @@
 .pin-new-card {
   background-color: transparent !important;
   box-shadow: none !important;
+  border: 2px dashed rgba(71, 85, 105, 0.65) !important;
+  border-radius: 16px !important;
+}
+
+.pin-new-card:hover {
+  border-color: #2563eb !important;
+  box-shadow: none !important;
 }
 
 /* Compact screens & 972x654 / 1024x768 Projector screens - Comfortable balanced padding */
