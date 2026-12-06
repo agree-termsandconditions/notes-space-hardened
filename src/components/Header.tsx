@@ -166,29 +166,6 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Simplified Auth UI */}
           {isLoggedIn ? (
             <div className="relative flex items-center gap-2" ref={profilePopoverRef}>
-              {/* Optional Admin quick switcher button for instant navigation */}
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab(isOnAdminView ? 'repository' : 'admin')}
-                  className={`h-8 sm:h-8.5 px-2.5 sm:px-3 rounded-xl text-xs font-bold border transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 ${
-                    isOnAdminView
-                      ? 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white border-blue-600 shadow-blue-500/20'
-                      : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200 hover:border-slate-300'
-                  }`}
-                  aria-label={isOnAdminView ? 'Return to Notes Board' : 'Open Admin Console'}
-                >
-                  {isOnAdminView ? (
-                    <LayoutGrid className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  ) : (
-                    <Shield className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  )}
-                  <span className="hidden sm:inline leading-none text-[11.5px] sm:text-xs">
-                    {isOnAdminView ? 'Notes' : 'Admin'}
-                  </span>
-                </button>
-              )}
-
               {/* Compact Circular Profile Avatar Badge (Chrome-style) */}
               <button
                 type="button"
