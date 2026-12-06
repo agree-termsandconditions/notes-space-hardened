@@ -308,10 +308,12 @@
     filter: drop-shadow(0 2px 5px currentColor) drop-shadow(0 0 12px currentColor) saturate(1.25);
   }
 }
-.bulb-odd {
+.bulb-odd,
+.ww-filterbar-lights g:nth-of-type(odd) {
   animation: bulbBlink1 1.05s ease-in-out infinite;
 }
-.bulb-even {
+.bulb-even,
+.ww-filterbar-lights g:nth-of-type(even) {
   animation: bulbBlink2 1.05s ease-in-out infinite;
 }
 
