@@ -473,16 +473,13 @@ export default function App() {
       </div>
 
       {/* ================= COMPACT MODERN FOOTER ================= */}
-      <footer className="w-full pt-2 pb-16 sm:py-2.5 mt-auto bg-white/95 backdrop-blur-md border-t border-slate-200/80 shrink-0 z-10 transition-colors">
-        <div className="max-w-[1440px] mx-auto w-full px-3.5 sm:px-5 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-0.5 sm:gap-2 text-center sm:text-left text-[9.5px] lg:text-[11px]">
+      <footer className="w-full py-2.5 mt-auto bg-white/95 backdrop-blur-md border-t border-slate-200/80 shrink-0 z-10 transition-colors">
+        <div className="max-w-[1440px] mx-auto w-full px-3.5 sm:px-5 lg:px-8 flex items-center justify-center sm:justify-start text-center sm:text-left text-[9.5px] lg:text-[11px]">
           <div className="text-slate-600 font-medium">
             <span>
               Designed & Built by{' '}
               <strong className="text-blue-700 font-bold">Akish | 阿奇什 | அகிஷ்</strong>
             </span>
-          </div>
-          <div className="text-slate-500 font-medium">
-            AES-256 Encrypted Study Notes • Configurable Retention &amp; Term Pinning
           </div>
         </div>
       </footer>
