@@ -113,11 +113,24 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setActiveTab('repository')}
             className="flex items-center gap-1.5 sm:gap-2 group transition-all duration-150 active:scale-95 cursor-pointer select-none shrink-0"
           >
-            <img
-              src="/logo.png"
-              alt="Notes Space Logo"
-              className="w-6.5 h-6.5 sm:w-7 sm:h-7 object-contain group-hover:scale-105 transition-transform duration-150 select-none drop-shadow-xs"
-            />
+            <span className="relative inline-flex items-center justify-center shrink-0">
+              <svg
+                aria-hidden="true"
+                className="w-4.5 h-4.5 -top-2 -left-1.5 absolute -rotate-12 drop-shadow-xs pointer-events-none z-10"
+                viewBox="0 0 36 32"
+                fill="none"
+              >
+                <path d="M6 22C8 11 18 4 29 7C26 12 24 17 24 22H6Z" fill="#DC2626" />
+                <path d="M18 6C22 5 27 6 31 9C29 12 26 12 24 10" fill="#B91C1C" />
+                <circle cx="31.5" cy="9.5" r="3.2" fill="#FFFFFF" />
+                <rect x="4" y="20" width="22" height="5.5" rx="2.75" fill="#FFFFFF" />
+              </svg>
+              <img
+                src="/logo.png"
+                alt="Notes Space Logo"
+                className="w-6.5 h-6.5 sm:w-7 sm:h-7 object-contain group-hover:scale-105 transition-transform duration-150 select-none drop-shadow-xs"
+              />
+            </span>
             <div className="flex items-center gap-1.5 sm:gap-2">
               <span className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 group-hover:text-blue-700 transition-colors">
                 Notes Space
