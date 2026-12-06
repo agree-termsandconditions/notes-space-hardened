@@ -29,8 +29,6 @@ export const WINTER_WONDERLAND_THEME: SiteTheme = {
     bannerTextColor: '#ffffff',
     stringLights: true,
     stringLightsSvg: STRING_LIGHTS_SVG,
-    runnerHeight: 42,
-    runnerAnimation: 'slide',
   },
   filterBar: {
     bottomDecorationHeight: 28,
@@ -47,7 +45,7 @@ export const WINTER_WONDERLAND_THEME: SiteTheme = {
   ambient: {
     type: 'snow',
     fallingSnow: true,
-    runningSanta: false,
+    runningSanta: true,
     festiveCursor: true,
     particleColor: 'rgba(255, 255, 255, 0.82)',
     particleCount: 55,
@@ -131,7 +129,7 @@ export const STARTER_THEME_TEMPLATE = {
   ambient: {
     type: 'snow',
     fallingSnow: true,
-    runningSanta: false,
+    runningSanta: true,
     festiveCursor: true,
     particleColor: 'rgba(255, 255, 255, 0.85)',
     particleCount: 55,
