@@ -40,7 +40,7 @@ const INITIAL_SEED_LOGS: AuditLog[] = [
     action: 'SYSTEM_BOOT',
     file_name: 'vault.sqlite',
     status: 'SUCCESS',
-    details: 'Initialized AES-256-CBC Vault SQLite Database & Shared Users DB (users_db.json)',
+    details: 'Initialized AES-256-CBC Notes Space SQLite Database & Shared Users DB (users_db.json)',
     created_at: new Date(Date.now() - 1000 * 60 * 35).toISOString(),
   },
   {
@@ -294,7 +294,7 @@ export const ActivityView: React.FC<ActivityViewProps> = ({ isMasterAdmin = fals
             <p className="text-xs text-slate-500 mt-0.5">
               {activeSubTab === 'logs'
                 ? 'Real-time cryptographic telemetry of uploads, decryptions, PIN failures, and admin actions.'
-                : 'Persistent relational ledger of every file, study note, and link uploaded to the Vault database.'}
+                : 'Persistent relational ledger of every file, study note, and link uploaded to the Notes Space database.'}
             </p>
           </div>
 

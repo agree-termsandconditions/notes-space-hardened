@@ -1418,7 +1418,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block truncate">Vault Storage</span>
+                    <span className="text-slate-400 block truncate">Notes Storage</span>
                     <span className="font-bold text-slate-800">
                       {storageStats?.dDrive
                         ? `${storageStats.dDrive.used} / ${storageStats.dDrive.total}`

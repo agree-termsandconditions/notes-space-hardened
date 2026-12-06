@@ -474,7 +474,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
     for (let i = 0; i < 6; i++) {
       randomPart += chars.charAt(Math.floor(Math.random() * chars.length));
     }
-    setNewPassword(`Vault@${randomPart}`);
+    setNewPassword(`Notes@${randomPart}`);
   };
 
   const handleBulkFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -623,7 +623,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
     const doc = new jsPDF({ orientation: 'landscape' });
     doc.setFontSize(16);
     doc.setTextColor(14, 62, 199);
-    doc.text('Vault - Classified Faculty & Department Directory', 14, 16);
+    doc.text('Notes Space - Faculty & Department Directory', 14, 16);
 
     doc.setFontSize(9);
     doc.setTextColor(100, 116, 139);
@@ -1618,7 +1618,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ isMasterAdmin: propIsMasterA
                     <input
                       type="text"
                       minLength={4}
-                      placeholder="Enter new password (e.g., Vault@2026)"
+                      placeholder="Enter new password (e.g., Notes@2026)"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       className="flex-1 bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-600"

@@ -97,7 +97,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
     setErrorMessage(null);
 
     if (!isLoggedIn) {
-      setErrorMessage('Authentication Required: Please sign in to pin web links to the vault.');
+      setErrorMessage('Authentication Required: Please sign in to pin web links to Notes Space.');
       return;
     }
 

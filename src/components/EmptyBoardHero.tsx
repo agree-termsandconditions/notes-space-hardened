@@ -69,7 +69,7 @@ export const EmptyBoardHero: React.FC<EmptyBoardHeroProps> = ({ onOpenUpload }) 
       {/* Top Pill Badge */}
       <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#FCEFD2] border border-amber-200/80 text-[#111212] text-[11px] font-extrabold tracking-wider uppercase shadow-2xs mb-5">
         <span className="w-1.5 h-1.5 rounded-full bg-[#F07A64]" />
-        <span>Campus Study Vault • Empty Board</span>
+        <span>Empty Board • Ready for Notes</span>
       </div>
 
       {/* Editorial Headline + Mint Pill with Dropping Cards */}

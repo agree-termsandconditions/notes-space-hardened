@@ -256,7 +256,7 @@ export const FoxxyChatbot: React.FC<FoxxyChatbotProps> = ({
       } catch {
         data = {
           success: true,
-          reply: `🦊 **Hello ${currentUser || 'there'}!** I received your question: *"${text}"*. Ask me about study files in the Vault or search shortcuts like \`s,6,a\`.`,
+          reply: `🦊 **Hello ${currentUser || 'there'}!** I received your question: *"${text}"*. Ask me about study files in Notes Space or search shortcuts like \`s,6,a\`.`,
         };
       }
 
@@ -289,7 +289,7 @@ export const FoxxyChatbot: React.FC<FoxxyChatbotProps> = ({
           {
             id: `model-${Date.now()}`,
             role: 'model',
-            text: `🦊 Ask me about Vault study files (e.g., *"Science Grade 6 files"*), tag shortcuts (\`s,6,a\`), or any subject question!`,
+            text: `🦊 Ask me about Notes Space study files (e.g., *"Science Grade 6 files"*), tag shortcuts (\`s,6,a\`), or any subject question!`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
         ]);
@@ -723,7 +723,7 @@ export const FoxxyChatbot: React.FC<FoxxyChatbotProps> = ({
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 <button
                   type="button"
-                  onClick={() => handleSendMessage('What files are currently in the Vault for Science Grade 6?')}
+                  onClick={() => handleSendMessage('What files are currently in Notes Space for Science Grade 6?')}
                   className="px-2.5 py-1 rounded-full text-[10.5px] font-medium bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/60 transition shrink-0 flex items-center gap-1 cursor-pointer"
                 >
                   <Compass className="w-3 h-3" />

@@ -91,7 +91,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
                   Help & User Guide
                 </h2>
                 <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 text-[10px] font-bold">
-                  Campus Study Vault
+                  Notes Space
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -297,7 +297,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
                   <span className="font-bold text-emerald-950 text-xs">Campus Grade Encryption</span>
                 </div>
                 <p className="text-[11.5px] text-emerald-900 leading-relaxed">
-                  Every note uploaded to Vault is encrypted with institutional-grade <strong>AES-256 encryption</strong>. Your study materials and worksheets remain completely secure from unauthorized modification.
+                  Every note uploaded to Notes Space is encrypted with institutional-grade <strong>AES-256 encryption</strong>. Your study materials and worksheets remain completely secure from unauthorized modification.
                 </p>
               </div>
 
@@ -339,7 +339,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
                       We'd Love to Hear From You!
                     </h3>
                     <p className="text-[11px] text-slate-600">
-                      Reach out directly to help shape the future of Campus Study Vault.
+                      Reach out directly to help shape the future of Notes Space.
                     </p>
                   </div>
                 </div>
@@ -452,7 +452,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
               <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
                 <span className="font-bold text-slate-900 text-xs block">Student Safety & Academic Integrity</span>
                 <p>
-                  1. <strong>Academic Use Only:</strong> Vault is strictly for learning materials, notes, worksheets, syllabus documents, and class study links.
+                  1. <strong>Academic Use Only:</strong> Notes Space is strictly for learning materials, notes, worksheets, syllabus documents, and class study links.
                 </p>
                 <p>
                   2. <strong>Zero Tolerance for Explicit Content:</strong> Any adult, obscene, defamatory, or harmful content is automatically blocked and reported in the security audit log.
@@ -468,7 +468,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
         {/* Footer */}
         <div className="px-6 py-3 border-t border-slate-100 bg-slate-50 flex items-center justify-between shrink-0">
           <span className="text-[10.5px] text-slate-500">
-            Campus Study Vault • Designed & Built by Akish
+            Notes Space • Designed & Built by Akish
           </span>
           <button
             onClick={onClose}

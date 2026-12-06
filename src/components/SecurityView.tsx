@@ -163,7 +163,7 @@ export const SecurityView: React.FC = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold text-blue-600 tracking-wider uppercase mb-1">
             <ShieldCheck className="w-4 h-4" />
-            256-Bit AES Cryptographic Vault Hardening
+            256-Bit AES Cryptographic Hardening
           </div>
           <h2 className="text-2xl font-extrabold text-slate-900">Security Governance & Allowed Extensions</h2>
           <p className="text-xs text-slate-500 mt-1">
