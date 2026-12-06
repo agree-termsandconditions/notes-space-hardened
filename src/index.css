@@ -291,21 +291,21 @@
 @keyframes bulbBlink1 {
   0%, 100% {
     opacity: 1;
-    filter: drop-shadow(0 2px 5px currentColor) drop-shadow(0 0 12px currentColor) saturate(1.25);
+    filter: drop-shadow(0 0 8px rgba(255, 240, 180, 0.85)) brightness(1.25) saturate(1.4);
   }
   50% {
     opacity: 0.34;
-    filter: drop-shadow(0 0 1px currentColor) brightness(0.75);
+    filter: drop-shadow(0 0 1px rgba(255, 240, 180, 0.2)) brightness(0.75);
   }
 }
 @keyframes bulbBlink2 {
   0%, 100% {
     opacity: 0.34;
-    filter: drop-shadow(0 0 1px currentColor) brightness(0.75);
+    filter: drop-shadow(0 0 1px rgba(255, 240, 180, 0.2)) brightness(0.75);
   }
   50% {
     opacity: 1;
-    filter: drop-shadow(0 2px 5px currentColor) drop-shadow(0 0 12px currentColor) saturate(1.25);
+    filter: drop-shadow(0 0 8px rgba(255, 240, 180, 0.85)) brightness(1.25) saturate(1.4);
   }
 }
 .bulb-odd,

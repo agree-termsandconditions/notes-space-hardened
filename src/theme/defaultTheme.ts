@@ -24,8 +24,8 @@ export const SERIAL_LIGHTS_FILTERBAR_SVG = (() => {
     const bulbTip = +(y + 17.5).toFixed(1);
     const bulbMidY = +(y + 11.5).toFixed(1);
     return `<g class="${animClass}" style="color:${c.hex};animation-delay:${delay}s;">` +
-      `<circle cx="${x}" cy="${bulbMidY}" r="13" fill="${c.hex}" fill-opacity="0.22"/>` +
-      `<circle cx="${x}" cy="${bulbMidY}" r="7.5" fill="${c.mid}" fill-opacity="0.38"/>` +
+      `<circle cx="${x}" cy="${bulbMidY}" r="13" fill="${c.hex}" fill-opacity="0.38"/>` +
+      `<circle cx="${x}" cy="${bulbMidY}" r="7.5" fill="${c.mid}" fill-opacity="0.55"/>` +
       `<rect x="${(x - 2.3).toFixed(1)}" y="${y}" width="4.6" height="3.2" rx="0.9" fill="#1e293b"/>` +
       `<rect x="${(x - 2.8).toFixed(1)}" y="${(y + 2.8).toFixed(1)}" width="5.6" height="1.6" rx="0.6" fill="#334155"/>` +
       `<path d="M${(x - 2.2).toFixed(1)},${bulbTop} C${(x - 4.8).toFixed(1)},${(y + 7.2).toFixed(1)} ${(x - 4.6).toFixed(1)},${(y + 13.5).toFixed(1)} ${x},${bulbTip} C${(x + 4.6).toFixed(1)},${(y + 13.5).toFixed(1)} ${(x + 4.8).toFixed(1)},${(y + 7.2).toFixed(1)} ${(x + 2.2).toFixed(1)},${bulbTop} Z" fill="${c.hex}" fill-opacity="0.94" stroke="${c.mid}" stroke-width="0.6"/>` +
