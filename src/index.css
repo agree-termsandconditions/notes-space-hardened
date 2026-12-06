@@ -268,17 +268,23 @@
   animation: runLegBackB 0.68s linear infinite;
 }
 @keyframes runLowerKnee {
-  0%, 50%, 100% { transform: rotate(4deg); }
-  25%, 75%      { transform: rotate(34deg); }
+  0%, 100% { transform: rotate(8deg); }
+  25%      { transform: rotate(62deg); }
+  50%      { transform: rotate(16deg); }
+  75%      { transform: rotate(58deg); }
+}
+.leg-front-a,
+.leg-front-b,
+.leg-back-a,
+.leg-back-b,
+.knee-bend-a,
+.knee-bend-b {
+  transform-box: view-box;
 }
 .knee-bend-a {
-  transform-box: fill-box;
-  transform-origin: 50% 0%;
   animation: runLowerKnee 0.68s linear infinite;
 }
 .knee-bend-b {
-  transform-box: fill-box;
-  transform-origin: 50% 0%;
   animation: runLowerKnee 0.68s linear infinite -0.34s;
 }
 
