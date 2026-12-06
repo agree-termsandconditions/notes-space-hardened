@@ -1641,6 +1641,34 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         {theme.description || 'Custom user-uploaded seasonal site theme.'}
                       </p>
 
+                      {/* Greeting / Banner Text Quick Editor */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1 max-w-xl">
+                        <input
+                          type="text"
+                          defaultValue={theme.navbar?.bannerText || ''}
+                          placeholder="Top greeting banner text..."
+                          maxLength={160}
+                          onBlur={async (e) => {
+                            const nextText = e.target.value.trim();
+                            if (nextText === (theme.navbar?.bannerText || '')) return;
+                            try {
+                              const res = await apiFetch('/api/admin/themes/banner', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ id: theme.id, bannerText: nextText }),
+                              });
+                              const data = await res.json();
+                              if (data.success) {
+                                setThemesList(data.themes);
+                                if (onThemeUpdated) onThemeUpdated();
+                              }
+                            } catch {}
+                          }}
+                          className="flex-1 min-w-[200px] h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] text-slate-800 focus:outline-none focus:bg-white focus:border-blue-500"
+                          aria-label={`Edit greeting text for ${theme.name}`}
+                        />
+                      </div>
+
                       <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         {theme.navbar?.bannerText && (
                           <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/80">

@@ -2799,6 +2799,22 @@ app.get("/api/themes/template", (_req, res) => {
   res.send(JSON.stringify(STARTER_THEME_TEMPLATE, null, 2));
 });
 
+app.post("/api/admin/themes/banner", requireAdmin, (req, res) => {
+  const actor = (req as any).user as ActiveSession;
+  const { id, bannerText } = req.body || {};
+  const targetId = String(id || "").trim();
+  const cleanText = String(bannerText || "").trim().slice(0, 160);
+  const { themes } = syncThemesFromDb();
+  const target = themes.find(t => t.id === targetId);
+  if (!target) {
+    return res.status(404).json({ success: false, error: "Theme not found." });
+  }
+  target.navbar = { ...(target.navbar || {}), bannerText: cleanText };
+  addOrUpdateThemeInDb(target);
+  addAuditLog("THEME_BANNER_UPDATE", actor.emp_id, target.name, "SUCCESS", `Updated greeting banner text for theme "${target.name}".`);
+  return res.json({ success: true, themes: syncThemesFromDb().themes, activeThemeId: getActiveThemeIdFromDb() });
+});
+
 // Admin API: Add / Upload New Custom Theme JSON
 app.post("/api/admin/themes", requireAdmin, (req, res) => {
   try {
