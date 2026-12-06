@@ -97,8 +97,8 @@ test('shortenTag standardizes academic department names', () => {
 test('getFileColorTheme maps file extensions and custom Stitch colors accurately', () => {
   assert.equal(STITCH_NOTE_SWATCHES.length, 10);
   const pdfTheme = getFileColorTheme(mockFiles[0]);
-  assert.equal(pdfTheme.hexCode, '#F5D4E7');
-  assert.equal(pdfTheme.swatchName, 'Pastel Pink');
+  assert.equal(pdfTheme.hexCode, '#DDD6FE');
+  assert.equal(pdfTheme.swatchName, 'Pastel Lavender');
 
   const xlsTheme = getFileColorTheme(mockFiles[1]);
   assert.equal(xlsTheme.hexCode, '#B5EFB4');

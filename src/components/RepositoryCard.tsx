@@ -41,6 +41,7 @@ import {
   ChevronDown,
   ShieldAlert,
   FilePlus,
+  Plus,
   SearchX,
   MoreVertical,
   ExternalLink,
@@ -81,42 +82,70 @@ const getAcademicTagsOnly = (file: VaultFile): string[] => {
   return [shortenTag((file.department || 'Sci').replace(/\s+/g, ''))];
 };
 
+type WashiVariant = 'stripes' | 'checks' | 'stars' | 'kraft' | 'grid';
+
 interface StickedTapeProps {
   isEven?: boolean;
+  variant?: WashiVariant;
+  accentColor?: string;
 }
 
-// Straight serrated-edge translucent dispenser tape strip centered with shadow border
-const StickedTape: React.FC<StickedTapeProps> = () => (
-  <div
-    aria-hidden="true"
-    className="sticked-tape absolute -top-[7.5px] min-[1025px]:-top-2.5 inset-x-0 mx-auto w-[35px] h-[17.5px] min-[1025px]:w-12 min-[1025px]:h-6 rotate-0 z-20 pointer-events-none select-none flex items-center justify-center backdrop-blur-[1px]"
-  >
-    <svg
-      viewBox="0 0 48 24"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className="w-full h-full block pointer-events-none select-none"
-      style={{
-        filter:
-          'drop-shadow(0 0 0.8px rgba(0, 0, 0, 0.35)) drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.14))',
-      }}
+// Straight serrated-edge semi-translucent patterned washi tape strip
+const StickedTape: React.FC<StickedTapeProps> = ({
+  variant = 'stripes',
+  accentColor = '#F07A64',
+}) => {
+  const uid = React.useId().replace(/:/g, '');
+  const patId = `washi-${variant}-${uid}`;
+  const baseFill = variant === 'kraft' ? '#C9A87C' : variant === 'grid' ? '#FFFDF8' : accentColor;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="sticked-tape absolute -top-[7.5px] min-[1025px]:-top-2.5 inset-x-0 mx-auto w-[38px] h-[17.5px] min-[1025px]:w-[52px] min-[1025px]:h-[22px] rotate-0 z-20 pointer-events-none select-none flex items-center justify-center"
     >
-      <defs>
-        <linearGradient id="tapeSerratedGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.94" />
-          <stop offset="45%" stopColor="#ffffff" stopOpacity="0.82" />
-          <stop offset="100%" stopColor="#ffffff" stopOpacity="0.58" />
-        </linearGradient>
-      </defs>
-      <polygon
-        points="0,2.5 1.5,0.5 3,2.5 4.5,0.5 6,2.5 7.5,0.5 9,2.5 10.5,0.5 12,2.5 13.5,0.5 15,2.5 16.5,0.5 18,2.5 19.5,0.5 21,2.5 22.5,0.5 24,2.5 25.5,0.5 27,2.5 28.5,0.5 30,2.5 31.5,0.5 33,2.5 34.5,0.5 36,2.5 37.5,0.5 39,2.5 40.5,0.5 42,2.5 43.5,0.5 45,2.5 46.5,0.5 48,2.5 48,21.5 46.5,23.5 45,21.5 43.5,23.5 42,21.5 40.5,23.5 39,21.5 37.5,23.5 36,21.5 34.5,23.5 33,21.5 31.5,23.5 30,21.5 28.5,23.5 27,21.5 25.5,23.5 24,21.5 22.5,23.5 21,21.5 19.5,23.5 18,21.5 16.5,23.5 15,21.5 13.5,23.5 12,21.5 10.5,23.5 9,21.5 7.5,23.5 6,21.5 4.5,23.5 3,21.5 1.5,23.5 0,21.5"
-        fill="url(#tapeSerratedGrad)"
-        stroke="rgba(0, 0, 0, 0.12)"
-        strokeWidth="0.75"
-      />
-    </svg>
-  </div>
-);
+      <svg
+        viewBox="0 0 52 22"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        className="w-full h-full block pointer-events-none select-none"
+        style={{
+          filter: 'drop-shadow(0 1.5px 2.5px rgba(17, 18, 18, 0.14))',
+        }}
+      >
+        <defs>
+          <pattern id={patId} width="8" height="8" patternUnits="userSpaceOnUse">
+            <rect width="8" height="8" fill={baseFill} fillOpacity="0.72" />
+            {variant === 'stripes' && (
+              <path d="M-2,8 L8,-2 M0,10 L10,0" stroke="#ffffff" strokeOpacity="0.55" strokeWidth="2.2" />
+            )}
+            {variant === 'checks' && (
+              <>
+                <rect x="0" y="0" width="4" height="4" fill="#ffffff" fillOpacity="0.38" />
+                <rect x="4" y="4" width="4" height="4" fill="#ffffff" fillOpacity="0.38" />
+              </>
+            )}
+            {variant === 'stars' && (
+              <circle cx="4" cy="4" r="1.2" fill="#ffffff" fillOpacity="0.8" />
+            )}
+            {variant === 'kraft' && (
+              <path d="M0,3 L8,2 M0,6 L8,7" stroke="#78512A" strokeOpacity="0.22" strokeWidth="0.9" />
+            )}
+            {variant === 'grid' && (
+              <path d="M8,0 L0,0 0,8" stroke="#64748B" strokeOpacity="0.28" strokeWidth="0.9" fill="none" />
+            )}
+          </pattern>
+        </defs>
+        <polygon
+          points="2,1 50,1 52,3.5 50,6 52,8.5 50,11 52,13.5 50,16 52,18.5 50,21 2,21 0,18.5 2,16 0,13.5 2,11 0,8.5 2,6 0,3.5"
+          fill={`url(#${patId})`}
+          stroke="rgba(17, 18, 18, 0.12)"
+          strokeWidth="0.7"
+        />
+      </svg>
+    </div>
+  );
+};
 
 // Padlock Icon with Keyhole Dot for Protected Badge (matches user reference image)
 export const ProtectedShieldLockIcon: React.FC<{ className?: string }> = ({
@@ -952,16 +981,16 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
           {onOpenUpload && (
             <div
               onClick={onOpenUpload}
-              className="sticky-card border-2 border-dashed border-blue-400/90 bg-white hover:bg-white flex flex-col items-center justify-center p-2.5 sm:p-3 text-center cursor-pointer group relative overflow-visible"
+              className="sticky-card pin-new-card border-2 border-dashed border-[#CBBBA8] hover:border-[#F07A64] bg-transparent flex flex-col items-center justify-center p-2.5 sm:p-3 text-center cursor-pointer group relative overflow-visible transition-colors"
             >
-              <StickedTape isEven={true} />
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-blue-50 group-hover:bg-blue-100 text-blue-700 flex items-center justify-center mb-1 transition-transform duration-200 group-hover:scale-110 border border-blue-200/80">
-                <FilePlus className="w-4 h-4 sm:w-5 sm:h-5 text-blue-700" />
+              <StickedTape variant="grid" />
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/75 group-hover:bg-[#FCEFD2] text-[#111212] group-hover:text-[#F07A64] flex items-center justify-center mb-1.5 transition-all duration-200 group-hover:scale-110 border border-[#E5D7C4]">
+                <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
               </div>
-              <p className="font-hand font-bold text-slate-950 text-[15px] min-[400px]:text-[15.5px] sm:text-[16px] min-[1025px]:text-[17.5px] xl:text-[18.5px] leading-tight mb-0.5 group-hover:text-blue-700 transition-colors">
+              <p className="font-hand font-bold text-[#111212] text-[15px] min-[400px]:text-[15.5px] sm:text-[16px] min-[1025px]:text-[17.5px] xl:text-[18.5px] leading-tight mb-0.5 group-hover:text-[#F07A64] transition-colors">
                 Pin New Note
               </p>
-              <p className="text-[8.5px] sm:text-[9.5px] text-slate-600 font-medium max-w-[120px] sm:max-w-[130px] leading-tight">
+              <p className="text-[8.5px] sm:text-[9.5px] text-[#6B5E52] font-medium max-w-[120px] sm:max-w-[130px] leading-tight">
                 Write a quick study note, upload docs, or share a web link
               </p>
             </div>
@@ -1062,8 +1091,11 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                   />
                 )}
 
-                {/* Sticked Adhesive Tape Strip (Alternating tilts for natural pinned look) */}
-                <StickedTape isEven={onOpenUpload ? index % 2 === 1 : index % 2 === 0} />
+                {/* Sticked Adhesive Tape Strip (Patterned Washi Tape) */}
+                <StickedTape
+                  variant={(['stripes', 'checks', 'stars', 'kraft'] as const)[index % 4]}
+                  accentColor={theme.hexCode}
+                />
 
                 {/* Top paper adhesive sheen */}
                 <div className="adhesive-strip absolute top-0 left-0 right-0 h-[22%]" aria-hidden="true" />

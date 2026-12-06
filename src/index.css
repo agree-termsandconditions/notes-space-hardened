@@ -161,14 +161,34 @@
   width: 100%;
   aspect-ratio: 1 / 1 !important;
   min-height: unset !important;
-  border-radius: 6px;
-  border: 1px solid rgba(15, 23, 42, 0.11);
-  box-shadow: 0 3px 10px -2px rgba(15, 23, 42, 0.08), 0 1px 3px -1px rgba(15, 23, 42, 0.04);
+  border-radius: 8px;
+  border: 1px solid rgba(17, 18, 18, 0.08);
+  box-shadow: 0 10px 24px -8px rgba(17, 18, 18, 0.1), 0 2px 6px -1px rgba(17, 18, 18, 0.05);
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   will-change: transform, box-shadow;
   transform: translateZ(0);
   backface-visibility: hidden;
   padding: 0.55rem 0.5rem !important;
+}
+
+.sticky-card:nth-child(3n) {
+  border-bottom-left-radius: 14px 8px;
+  border-bottom-right-radius: 6px 12px;
+}
+
+.sticky-card:nth-child(4n) {
+  border-bottom-right-radius: 16px 9px;
+}
+
+.kraft-paper {
+  background-image:
+    repeating-linear-gradient(12deg, rgba(92, 61, 30, 0.045) 0px, rgba(92, 61, 30, 0.045) 1px, transparent 1px, transparent 5px),
+    repeating-linear-gradient(-18deg, rgba(255, 248, 236, 0.08) 0px, rgba(255, 248, 236, 0.08) 1px, transparent 1px, transparent 7px);
+}
+
+.pin-new-card {
+  background-color: transparent !important;
+  box-shadow: none !important;
 }
 
 /* Compact screens & 972x654 / 1024x768 Projector screens - Comfortable balanced padding */
