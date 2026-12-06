@@ -473,14 +473,21 @@ export default function App() {
       </div>
 
       {/* ================= COMPACT MODERN FOOTER ================= */}
-      <footer className="w-full py-2.5 mt-auto bg-white/95 backdrop-blur-md border-t border-slate-200/80 shrink-0 z-10 transition-colors">
-        <div className="max-w-[1440px] mx-auto w-full px-3.5 sm:px-5 lg:px-8 flex items-center justify-center sm:justify-start text-center sm:text-left text-[9.5px] lg:text-[11px]">
-          <div className="text-slate-600 font-medium">
+      <footer className="w-full py-2.5 mt-auto bg-[#FFF6EB]/90 backdrop-blur-md border-t border-[#EEDEC8] shrink-0 z-10 transition-colors">
+        <div className="max-w-[1440px] mx-auto w-full px-3.5 sm:px-5 lg:px-8 flex flex-wrap items-center justify-between gap-2 text-[10.5px] sm:text-[11px]">
+          <div className="flex items-center gap-2 text-[#6B5E52] font-medium">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#FCEFD2] border border-[#EEDEC8] text-[#111212] font-bold text-[10px]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F07A64]" />
+              Notes Space
+            </span>
             <span>
-              Designed & Built by{' '}
-              <strong className="text-blue-700 font-bold">Akish | 阿奇什 | அகிஷ்</strong>
+              Designed &amp; Built by{' '}
+              <strong className="text-[#111212] font-bold">Akish | 阿奇什 | அகிஷ்</strong>
             </span>
           </div>
+          <span className="hidden sm:inline-flex items-center text-[10.5px] font-semibold text-[#8C7A68]">
+            Campus Study Vault
+          </span>
         </div>
       </footer>
 
