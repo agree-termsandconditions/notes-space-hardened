@@ -1109,7 +1109,7 @@ export const RepositoryCard: React.FC<RepositoryCardProps> = ({
                 {activeSkin?.decorations?.bottomRightSvg && (
                   <div
                     aria-hidden="true"
-                    className="absolute bottom-0 right-0 pointer-events-none select-none z-10"
+                    className="absolute bottom-[26px] right-1 pointer-events-none select-none z-10"
                     dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(activeSkin.decorations.bottomRightSvg) }}
                   />
                 )}
