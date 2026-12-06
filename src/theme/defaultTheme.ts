@@ -2,15 +2,41 @@ import { SiteTheme } from '../types';
 
 export const STRING_LIGHTS_SVG = `<svg viewBox="0 0 1440 72" preserveAspectRatio="none" style="width:100%;height:72px;display:block;overflow:visible;"><g stroke="#fbbf24" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="28" y1="0" x2="28" y2="38" stroke="#fde68a" stroke-width="1.2"/><polygon points="28,38 31,45 38,46 33,51 34,58 28,54 22,58 23,51 18,46 25,45" fill="#fef08a" stroke="#f59e0b" stroke-width="1.2"/><line x1="74" y1="0" x2="74" y2="30" stroke="#fde68a" stroke-width="1.2"/><path d="M74 30 L64 46 L70 46 L61 60 L87 60 L78 46 L84 46 Z" fill="#fef3c7" fill-opacity="0.3" stroke="#fbbf24" stroke-width="1.6"/><line x1="122" y1="0" x2="122" y2="42" stroke="#fde68a" stroke-width="1.2"/><path d="M122 42 C116 42 114 52 111 58 L133 58 C130 52 128 42 122 42 Z" fill="#fef3c7" fill-opacity="0.3" stroke="#fbbf24" stroke-width="1.6"/><circle cx="122" cy="60" r="2.2" fill="#fde047"/><line x1="1318" y1="0" x2="1318" y2="42" stroke="#fde68a" stroke-width="1.2"/><path d="M1318 42 C1312 42 1310 52 1307 58 L1329 58 C1326 52 1324 42 1318 42 Z" fill="#fef3c7" fill-opacity="0.3" stroke="#fbbf24" stroke-width="1.6"/><circle cx="1318" cy="60" r="2.2" fill="#fde047"/><line x1="1366" y1="0" x2="1366" y2="30" stroke="#fde68a" stroke-width="1.2"/><path d="M1366 30 L1356 46 L1362 46 L1353 60 L1379 60 L1370 46 L1376 46 Z" fill="#fef3c7" fill-opacity="0.3" stroke="#fbbf24" stroke-width="1.6"/><line x1="1412" y1="0" x2="1412" y2="38" stroke="#fde68a" stroke-width="1.2"/><polygon points="1412,38 1415,45 1422,46 1417,51 1418,58 1412,54 1406,58 1407,51 1402,46 1409,45" fill="#fef08a" stroke="#f59e0b" stroke-width="1.2"/></g></svg>`;
 
-export const SERIAL_LIGHTS_FILTERBAR_SVG = `<svg viewBox="0 0 1440 32" preserveAspectRatio="none" style="width:100%;height:100%;display:block;overflow:visible;">${Array.from({ length: 28 }, (_, i) => {
-  const colors = ["#ef4444", "#3b82f6", "#f59e0b", "#22c55e"];
-  const c = colors[i % colors.length];
-  const x0 = i * 52;
-  const xMid = x0 + 26;
-  const x1 = x0 + 52;
-  const delay = (i % 4) * 0.35;
-  return `<path d="M${x0},2 Q${xMid},12 ${x1},2" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round"/><rect x="${xMid - 2.2}" y="6.5" width="4.4" height="4" rx="1" fill="#1e293b"/><path d="M${xMid},10.5 C${xMid - 4.4},14.5 ${xMid - 3.8},23.5 ${xMid},26 C${xMid + 3.8},23.5 ${xMid + 4.4},14.5 ${xMid},10.5 Z" fill="${c}" style="animation:wwBulbGlow 1.6s ${delay}s ease-in-out infinite;"/>`;
-}).join("")}</svg>`;
+export const SERIAL_LIGHTS_FILTERBAR_SVG = (() => {
+  const palette = [
+    { name: 'ruby', hex: '#e11d48', mid: '#fb7185' },
+    { name: 'emerald', hex: '#10b981', mid: '#6ee7b7' },
+    { name: 'amber', hex: '#f59e0b', mid: '#fcd34d' },
+    { name: 'sapphire', hex: '#2563eb', mid: '#60a5fa' },
+    { name: 'magenta', hex: '#db2777', mid: '#f472b6' },
+    { name: 'cyan', hex: '#06b6d4', mid: '#67e8f9' },
+    { name: 'tangerine', hex: '#ea580c', mid: '#fb923c' },
+    { name: 'amethyst', hex: '#7c3aed', mid: '#a78bfa' },
+  ];
+  const defs = palette.map(c =>
+    `<radialGradient id="fb-halo-${c.name}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${c.hex}" stop-opacity="0.62"/><stop offset="45%" stop-color="${c.hex}" stop-opacity="0.24"/><stop offset="100%" stop-color="${c.hex}" stop-opacity="0"/></radialGradient>` +
+    `<linearGradient id="fb-glass-${c.name}" x1="25%" y1="15%" x2="80%" y2="90%"><stop offset="0%" stop-color="${c.mid}" stop-opacity="0.95"/><stop offset="55%" stop-color="${c.hex}" stop-opacity="0.92"/><stop offset="100%" stop-color="${c.hex}" stop-opacity="1"/></linearGradient>`
+  ).join('');
+  const bulbs = Array.from({ length: 24 }, (_, i) => {
+    const x = +(25 + i * ((1200 - 50) / 23)).toFixed(1);
+    const phase = (x % 200) / 200;
+    const y = +(2 + Math.sin(phase * Math.PI) * 9).toFixed(1);
+    const c = palette[i % palette.length];
+    const delay = ((i % 4) * 0.22).toFixed(2);
+    const bulbTop = +(y + 4).toFixed(1);
+    const bulbTip = +(y + 17.5).toFixed(1);
+    const bulbMidY = +(y + 11.5).toFixed(1);
+    return `<g style="color:${c.hex};animation:wwBulbGlow 1.05s ${delay}s ease-in-out infinite;">` +
+      `<circle cx="${x}" cy="${bulbMidY}" r="16" fill="url(#fb-halo-${c.name})"/>` +
+      `<rect x="${(x - 2.3).toFixed(1)}" y="${y}" width="4.6" height="3.2" rx="0.9" fill="#1e293b"/>` +
+      `<rect x="${(x - 2.8).toFixed(1)}" y="${(y + 2.8).toFixed(1)}" width="5.6" height="1.6" rx="0.6" fill="#334155"/>` +
+      `<path d="M${(x - 2.2).toFixed(1)},${bulbTop} C${(x - 4.8).toFixed(1)},${(y + 7.2).toFixed(1)} ${(x - 4.6).toFixed(1)},${(y + 13.5).toFixed(1)} ${x},${bulbTip} C${(x + 4.6).toFixed(1)},${(y + 13.5).toFixed(1)} ${(x + 4.8).toFixed(1)},${(y + 7.2).toFixed(1)} ${(x + 2.2).toFixed(1)},${bulbTop} Z" fill="url(#fb-glass-${c.name})" stroke="${c.hex}" stroke-width="0.6"/>` +
+      `<path d="M${(x - 0.9).toFixed(1)},${(bulbTop + 1.5).toFixed(1)} L${(x - 0.6).toFixed(1)},${(y + 9.2).toFixed(1)} Q${x},${(y + 10.6).toFixed(1)} ${(x + 0.6).toFixed(1)},${(y + 9.2).toFixed(1)} L${(x + 0.9).toFixed(1)},${(bulbTop + 1.5).toFixed(1)}" stroke="#fef3c7" stroke-width="0.85" stroke-linecap="round" fill="none" opacity="0.85"/>` +
+      `<path d="M${(x - 2.1).toFixed(1)},${(y + 6.5).toFixed(1)} Q${(x - 2.5).toFixed(1)},${(y + 9.8).toFixed(1)} ${(x - 1.4).toFixed(1)},${(y + 12.6).toFixed(1)}" stroke="#ffffff" stroke-width="0.7" stroke-linecap="round" fill="none" opacity="0.45"/>` +
+      `</g>`;
+  }).join('');
+  return `<svg viewBox="0 0 1200 44" preserveAspectRatio="none" style="width:100%;height:44px;display:block;overflow:visible;"><defs>${defs}</defs><path d="M0,2 Q100,18 200,2 Q300,18 400,2 Q500,18 600,2 Q700,18 800,2 Q900,18 1000,2 Q1100,18 1200,2" stroke="#292524" stroke-width="1.6" fill="none"/>${bulbs}</svg>`;
+})();
 
 export const SNOWBANK_FOOTER_SVG = `<svg viewBox="0 0 1440 84" preserveAspectRatio="none" style="width:100%;height:100%;display:block;"><path d="M0,44 C220,24 410,56 670,34 C910,14 1140,52 1440,32 L1440,84 L0,84 Z" fill="#e0f2fe"/><path d="M0,52 C160,36 330,62 540,48 C760,34 960,62 1190,44 C1310,35 1385,44 1440,50 L1440,84 L0,84 Z" fill="#ffffff" stroke="#bae6fd" stroke-width="1.2"/></svg>`;
 
@@ -32,7 +58,7 @@ export const WINTER_WONDERLAND_THEME: SiteTheme = {
     stringLights: false,
   },
   filterBar: {
-    bottomDecorationHeight: 28,
+    bottomDecorationHeight: 44,
     bottomDecorationSvg: SERIAL_LIGHTS_FILTERBAR_SVG,
   },
   footer: {
