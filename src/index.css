@@ -186,14 +186,16 @@
     repeating-linear-gradient(-18deg, rgba(255, 248, 236, 0.08) 0px, rgba(255, 248, 236, 0.08) 1px, transparent 1px, transparent 7px);
 }
 
-.pin-new-card {
+.pin-new-card,
+.high-contrast-light .pin-new-card {
   background-color: transparent !important;
   box-shadow: none !important;
-  border: 2px dashed rgba(71, 85, 105, 0.65) !important;
+  border: 2px dashed rgba(71, 85, 105, 0.72) !important;
   border-radius: 16px !important;
 }
 
-.pin-new-card:hover {
+.pin-new-card:hover,
+.high-contrast-light .pin-new-card:hover {
   border-color: #2563eb !important;
   box-shadow: none !important;
 }
