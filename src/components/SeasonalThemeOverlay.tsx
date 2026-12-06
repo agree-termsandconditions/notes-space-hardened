@@ -245,7 +245,7 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
       {navbar?.stringLights && navbar.stringLightsSvg && (
         <div
           aria-hidden="true"
-          className="ww-overlay fixed top-[48px] sm:top-[50px] lg:top-[56px] left-0 w-full h-[26px] z-30 overflow-hidden"
+          className="ww-overlay fixed top-[64px] sm:top-[72px] lg:top-[76px] left-0 w-full h-auto z-30 overflow-visible"
           dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(navbar.stringLightsSvg) }}
         />
       )}
