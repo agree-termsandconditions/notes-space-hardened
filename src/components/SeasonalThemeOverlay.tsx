@@ -383,7 +383,7 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
       {corners?.bottomLeftSvg && (
         <div
           aria-hidden="true"
-          className={`ww-overlay fixed bottom-[12px] left-[22px] w-[180px] sm:w-[194px] z-[33] transition-all duration-300 ${
+          className={`ww-overlay fixed bottom-[12px] left-[22px] w-[180px] sm:w-[194px] z-[36] transition-all duration-300 ${
             corners.scaleOnMobile ? 'hidden sm:block' : ''
           }`}
           dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(corners.bottomLeftSvg) }}
