@@ -299,20 +299,20 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
             <path d="M66 25 Q95 31 124 27.5" stroke="#b45309" strokeWidth="1.2" fill="none" />
             <path d="M137 27.5 Q152 30 165 27" stroke="#b45309" strokeWidth="1.2" fill="none" />
             <g className="reindeer-stride-1">
-              <path className="leg-back-b" d="M123 34 L121.5 46" stroke="#5c2808" strokeWidth="2.1" strokeLinecap="round" />
-              <path className="leg-back-a" d="M125.5 34 L124 46" stroke="#78350f" strokeWidth="2.2" strokeLinecap="round" />
-              <path className="leg-front-b" d="M136.5 34 L138.5 46" stroke="#5c2808" strokeWidth="2.1" strokeLinecap="round" />
-              <path className="leg-front-a" d="M139 34 L141 46" stroke="#78350f" strokeWidth="2.2" strokeLinecap="round" />
+              <g className="leg-back-b"><path d="M123 34 L121.5 40.5" stroke="#5c2808" strokeWidth="2.2" strokeLinecap="round" /><g className="knee-bend-b"><path d="M121.5 40.5 L120.5 46" stroke="#5c2808" strokeWidth="1.7" strokeLinecap="round" /><path d="M119.5 46.5 H122" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" /></g></g>
+              <g className="leg-back-a"><path d="M125.5 34 L124 40.5" stroke="#78350f" strokeWidth="2.4" strokeLinecap="round" /><g className="knee-bend-a"><path d="M124 40.5 L123 46" stroke="#78350f" strokeWidth="1.8" strokeLinecap="round" /><path d="M122 46.5 H124.5" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" /></g></g>
+              <g className="leg-front-b"><path d="M136.5 34 L137.5 40.5" stroke="#5c2808" strokeWidth="2.2" strokeLinecap="round" /><g className="knee-bend-b"><path d="M137.5 40.5 L138.5 46" stroke="#5c2808" strokeWidth="1.7" strokeLinecap="round" /><path d="M137.5 46.5 H140" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" /></g></g>
+              <g className="leg-front-a"><path d="M139 34 L140 40.5" stroke="#78350f" strokeWidth="2.4" strokeLinecap="round" /><g className="knee-bend-a"><path d="M140 40.5 L141 46" stroke="#78350f" strokeWidth="1.8" strokeLinecap="round" /><path d="M140 46.5 H142.5" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" /></g></g>
               <path d="M120 31 C120 27 125 26 131 26.5 C136 27 141 26 142 30.5 C142.5 34.5 137 36 131 35.8 C124.5 35.6 120 34.5 120 31 Z" fill="#78350f" />
               <path d="M137.5 28.5 C139 24.5 141 21.5 143 20.5 L145.5 23.5 C143.5 26 142 29.5 140.5 31.5 Z" fill="#78350f" />
               <path d="M142 19.5 C144 18.5 148.5 19.5 149.5 21.2 C150 22.4 148.5 23.5 146 23.3 L142.5 22.8 Z" fill="#92400e" />
               <path d="M142.5 18.8 L140.5 12.5 M144 18.8 L146 12.2" stroke="#d97706" strokeWidth="1.3" strokeLinecap="round" />
             </g>
             <g className="reindeer-stride-2">
-              <path className="leg-back-b" d="M163 33.5 L161.5 46" stroke="#78350f" strokeWidth="2.1" strokeLinecap="round" />
-              <path className="leg-back-a" d="M165.5 33.5 L164 46" stroke="#92400e" strokeWidth="2.2" strokeLinecap="round" />
-              <path className="leg-front-b" d="M176.5 33.5 L178.5 46" stroke="#78350f" strokeWidth="2.1" strokeLinecap="round" />
-              <path className="leg-front-a" d="M179 33.5 L181 46" stroke="#92400e" strokeWidth="2.2" strokeLinecap="round" />
+              <g className="leg-back-b"><path d="M163 33.5 L161.5 40.2" stroke="#78350f" strokeWidth="2.2" strokeLinecap="round" /><g className="knee-bend-b"><path d="M161.5 40.2 L160.5 46" stroke="#78350f" strokeWidth="1.7" strokeLinecap="round" /><path d="M159.5 46.5 H162" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" /></g></g>
+              <g className="leg-back-a"><path d="M165.5 33.5 L164 40.2" stroke="#92400e" strokeWidth="2.4" strokeLinecap="round" /><g className="knee-bend-a"><path d="M164 40.2 L163 46" stroke="#92400e" strokeWidth="1.8" strokeLinecap="round" /><path d="M162 46.5 H164.5" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" /></g></g>
+              <g className="leg-front-b"><path d="M176.5 33.5 L177.5 40.2" stroke="#78350f" strokeWidth="2.2" strokeLinecap="round" /><g className="knee-bend-b"><path d="M177.5 40.2 L178.5 46" stroke="#78350f" strokeWidth="1.7" strokeLinecap="round" /><path d="M177.5 46.5 H180" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" /></g></g>
+              <g className="leg-front-a"><path d="M179 33.5 L180 40.2" stroke="#92400e" strokeWidth="2.4" strokeLinecap="round" /><g className="knee-bend-a"><path d="M180 40.2 L181 46" stroke="#92400e" strokeWidth="1.8" strokeLinecap="round" /><path d="M180 46.5 H182.5" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" /></g></g>
               <path d="M160 30.5 C160 26.5 165 25.5 171 26 C176 26.5 181 25.5 182 30 C182.5 34 177 35.5 171 35.3 C164.5 35.1 160 34 160 30.5 Z" fill="#92400e" />
               <path d="M177.5 28 C179 24 181 21 183 20 L185.5 23 C183.5 25.5 182 29 180.5 31 Z" fill="#92400e" />
               <path d="M182 19 C184 18 188.5 19 189.5 20.7 C190 21.9 188.5 23 186 22.8 L182.5 22.3 Z" fill="#b45309" />
