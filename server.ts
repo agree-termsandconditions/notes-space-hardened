@@ -1834,6 +1834,61 @@ function resolveTtlAndExpiry(
   };
 }
 
+// Chunked Upload API (Bypasses Cloudflare Tunnel 100MB per-request limit)
+app.post("/api/upload/chunk", uploadRateLimiter, (req, res) => {
+  const session = getSessionFromRequest(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: "Authentication required." });
+  }
+  upload.single("chunk")(req, res, async (multerErr) => {
+    if (multerErr || !req.file) {
+      return res.status(400).json({ success: false, error: multerErr?.message || "Missing chunk." });
+    }
+    try {
+      const uploadId = String(req.body.uploadId || "").replace(/[^a-zA-Z0-9_-]/g, "");
+      const chunkIndex = Number(req.body.chunkIndex);
+      const totalChunks = Number(req.body.totalChunks);
+      const originalName = path.basename(String(req.body.originalName || "upload.bin"));
+      if (!uploadId || !Number.isInteger(chunkIndex) || !Number.isInteger(totalChunks) || totalChunks < 1 || chunkIndex < 0 || chunkIndex >= totalChunks) {
+        return res.status(400).json({ success: false, error: "Invalid chunk metadata." });
+      }
+      const chunkDir = path.join(os.tmpdir(), "vault-chunks", uploadId);
+      fs.mkdirSync(chunkDir, { recursive: true });
+      fs.writeFileSync(path.join(chunkDir, `${chunkIndex}.part`), req.file.buffer);
+
+      if (chunkIndex < totalChunks - 1) {
+        return res.json({ success: true, completed: false, chunkIndex });
+      }
+
+      const parts: Buffer[] = [];
+      for (let i = 0; i < totalChunks; i++) {
+        const partPath = path.join(chunkDir, `${i}.part`);
+        if (!fs.existsSync(partPath)) {
+          return res.status(400).json({ success: false, error: `Missing chunk ${i}` });
+        }
+        parts.push(fs.readFileSync(partPath));
+      }
+      const fullBuffer = Buffer.concat(parts);
+      fs.rmSync(chunkDir, { recursive: true, force: true });
+
+      const storedFilename = `${crypto.randomUUID()}_${originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+      const destPath = path.join(STORAGE_DIR, `${storedFilename}.enc`);
+      const encrypted = encryptData(fullBuffer, String(req.body.pin || ""));
+      fs.writeFileSync(destPath, encrypted.encrypted);
+
+      return res.json({
+        success: true,
+        completed: true,
+        storedFilename,
+        originalName,
+        size: fullBuffer.length,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Chunk assembly failed." });
+    }
+  });
+});
+
 // Upload Files API (Enforces Strict Extension Whitelist, Magic Byte Inspection & Rate Limiting)
 app.post("/api/upload", uploadRateLimiter, (req, res) => {
   upload.array("files")(req, res, (multerErr) => {

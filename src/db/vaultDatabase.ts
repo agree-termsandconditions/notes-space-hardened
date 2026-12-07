@@ -5,6 +5,9 @@ import crypto from 'crypto';
 import { SiteTheme, NoteReport } from '../types';
 import { WINTER_WONDERLAND_THEME } from '../theme/defaultTheme';
 import { sanitizeThemeSvgs } from '../utils/svgSanitizer';
+import { initPostgresBackup, mirrorUsersToPostgres, mirrorFilesToPostgres } from './postgresSync';
+
+void initPostgresBackup();
 
 export interface DbUserRecord {
   id: number;
@@ -350,6 +353,7 @@ export function saveUsersToDb(users: DbUserRecord[]): void {
     console.error('Failed saving users to SQLite:', err);
   }
   exportSharedJsonSnapshots();
+  mirrorUsersToPostgres(users);
 }
 
 export function syncFilesFromDb(seedFiles: any[], pinMap: Map<number, string>): any[] {
@@ -483,6 +487,7 @@ export function saveFilesToDb(files: any[], pinMap: Map<number, string>): void {
     console.error('Failed saving files to SQLite:', err);
   }
   exportSharedJsonSnapshots();
+  mirrorFilesToPostgres(files);
 }
 
 export function recordUploadHistory(
