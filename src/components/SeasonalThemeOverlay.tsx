@@ -290,19 +290,30 @@ export const SeasonalThemeOverlay: React.FC<SeasonalThemeOverlayProps> = ({ acti
             <ellipse cx="52" cy="48" rx="40" ry="2.5" fill="#94a3b8" opacity="0.4" />
             <ellipse cx="132" cy="48" rx="16" ry="2" fill="#94a3b8" opacity="0.35" />
             <ellipse cx="172" cy="48" rx="16" ry="2" fill="#94a3b8" opacity="0.35" />
-            <path d="M12 47 H76 C84 47 89 42 87 36.5 C86 34 82.5 34.5 83.5 37 C84.5 39 81 42 75 42" stroke="#f59e0b" strokeWidth="2.5" strokeLinecap="round" fill="none" />
-            <path d="M26 41 V47 M46 41 V47 M66 41 V47" stroke="#b45309" strokeWidth="2" strokeLinecap="round" />
-            <path d="M17 31 C15 22 22 16 29 18 C35 19 37 25 35 31 Z" fill="#15803d" />
-            <path d="M14 27 C13 36 21 41 34 41 H68 C76 41 80 36 79 29 C75 29 73 32 69 32 H55 C50 32 46 27 39 27 C31 27 25 31 18 27 Z" fill="#b91c1c" />
-            <path d="M15 27.5 C24 31 31 27 39 27 C46 27 50 32 55 32 H69 C73 32 75 29 78.5 29" stroke="#fde047" strokeWidth="1.7" strokeLinecap="round" fill="none" />
+            {/* Sleigh Runners & Struts */}
+            <path d="M10 47.5 H76 C85 47.5 90 42 88 35.5 C87 32.5 83 33 84 36 C85 38.5 81.5 42.5 75 42.5" stroke="#f59e0b" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+            <path d="M25 41 V47.5 M46 41 V47.5 M67 41 V47.5" stroke="#b45309" strokeWidth="2.2" strokeLinecap="round" />
+            {/* Gift Sack & Presents */}
+            <path d="M18 30 C16 21 23 15 30 17 C36 18.5 38 24.5 36 30 Z" fill="#15803d" />
+            <path d="M24 17.5 Q27 20 30 17.5" stroke="#fbbf24" strokeWidth="1.4" fill="none" />
+            <rect x="29" y="21" width="7" height="7" rx="1" fill="#2563eb" />
+            <path d="M32.5 21 V28 M29 24.5 H36" stroke="#fde047" strokeWidth="1.2" />
+            {/* Sleigh Body */}
+            <path d="M13 26.5 C12 36.5 20 41.5 33 41.5 H69 C77 41.5 81.5 36 80 28 C76 28 73.5 31.5 69 31.5 H55 C50 31.5 46 26.5 39 26.5 C31 26.5 24 30.5 17 26.5 Z" fill="#b91c1c" stroke="#991b1b" strokeWidth="0.8" />
+            <path d="M14 27 C23 30.5 31 26.5 39 26.5 C46 26.5 50 31.5 55 31.5 H69 C73.5 31.5 76 28 79.5 28" stroke="#fde047" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+            <path d="M24 36.5 H69" stroke="#fde047" strokeWidth="1" strokeLinecap="round" opacity="0.7" />
+            {/* Santa */}
             <path d="M44 31 C44 23 48 19 53.5 19 C59 19 62 23 62 31 Z" fill="#dc2626" />
             <path d="M53.5 19 V31" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" />
+            <rect x="44.5" y="26.5" width="17" height="2" rx="0.8" fill="#1e293b" />
+            <rect x="51.5" y="26.2" width="3.5" height="2.6" rx="0.5" fill="#fbbf24" />
             <circle cx="53.5" cy="14" r="3.8" fill="#fed7aa" />
             <path d="M49.5 14.5 C49 19.5 52.5 22.5 55.5 21.5 C58 20.5 58.5 16.5 57.2 14.5 C55.5 15.8 52 15.8 49.5 14.5 Z" fill="#ffffff" />
             <path d="M49.5 11.5 C50 6.5 55.5 5.5 58 9.5 C59.5 11.5 61 12 62 11.5 C60.5 13.5 57.5 13.2 56.5 11.5 Z" fill="#dc2626" />
             <rect x="49" y="10.2" width="8.8" height="2.6" rx="1.3" fill="#ffffff" />
             <circle cx="62.4" cy="11.5" r="1.7" fill="#ffffff" />
-            <path d="M66 25 Q95 31 124 27.5" stroke="#b45309" strokeWidth="1.2" fill="none" />
+            {/* Reins */}
+            <path d="M61 24 Q92 31 124 27.5" stroke="#b45309" strokeWidth="1.2" fill="none" />
             <path d="M137 27.5 Q152 30 165 27" stroke="#b45309" strokeWidth="1.2" fill="none" />
             <g className="reindeer-stride-1">
               <g className="leg-back-b" style={{ transformOrigin: '123px 33px' }}>
