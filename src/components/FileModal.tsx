@@ -140,8 +140,14 @@ export const FileModal: React.FC<FileModalProps> = ({
             }),
           });
           if (mediaRes.ok) {
-            const blob = await mediaRes.blob();
-            mediaUrl = window.URL.createObjectURL(blob);
+            const rawBlob = await mediaRes.blob();
+            const typedBlob =
+              data.mime_type && (!rawBlob.type || rawBlob.type === 'application/octet-stream')
+                ? new Blob([rawBlob], { type: data.mime_type })
+                : rawBlob;
+            mediaUrl = window.URL.createObjectURL(typedBlob);
+          } else {
+            setErrorMessage('Failed to load media stream for playback.');
           }
         }
 
@@ -549,12 +555,13 @@ export const FileModal: React.FC<FileModalProps> = ({
                   {previewData?.is_video && previewData.media_url && (
                     <div className="rounded-2xl border border-slate-200 bg-black p-1.5 flex items-center justify-center overflow-hidden shadow-xs">
                       <video
+                        key={previewData.media_url}
+                        src={previewData.media_url}
                         controls
                         playsInline
-                        preload="metadata"
+                        preload="auto"
                         className="w-full max-h-[380px] rounded-xl bg-black"
                       >
-                        <source src={previewData.media_url} type={previewData.mime_type || 'video/mp4'} />
                         Your browser does not support inbuilt video playback.
                       </video>
                     </div>
@@ -571,11 +578,12 @@ export const FileModal: React.FC<FileModalProps> = ({
                         </span>
                       </div>
                       <audio
+                        key={previewData.media_url}
+                        src={previewData.media_url}
                         controls
-                        preload="metadata"
+                        preload="auto"
                         className="w-full"
                       >
-                        <source src={previewData.media_url} type={previewData.mime_type || 'audio/mpeg'} />
                         Your browser does not support inbuilt audio playback.
                       </audio>
                     </div>
