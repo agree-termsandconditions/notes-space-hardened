@@ -2499,7 +2499,7 @@ app.post("/api/decrypt", decryptRateLimiter, (req, res) => {
   file.download_count++;
   addAuditLog("ACCESS_FILE", "USER", file.original_name, "SUCCESS", `Accessed file via ${action || "view"}.`);
 
-  const ext = (file.file_extension || "").toLowerCase();
+  const ext = (file.file_extension || "").toLowerCase().replace(/^\./, "");
   const lowerName = (file.original_name || "").toLowerCase();
   const isImage = ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext) ||
     lowerName.endsWith(".png") ||
@@ -2507,15 +2507,41 @@ app.post("/api/decrypt", decryptRateLimiter, (req, res) => {
     lowerName.endsWith(".jpeg") ||
     file.mime_type.startsWith("image/");
   const isPdf = ext === "pdf" || lowerName.endsWith(".pdf") || file.mime_type === "application/pdf";
+  const isAudio = ["mp3", "wav", "ogg", "m4a", "aac", "flac", "weba", "opus"].includes(ext) ||
+    /\.(mp3|wav|ogg|m4a|aac|flac|weba|opus)$/i.test(lowerName) ||
+    file.mime_type.startsWith("audio/");
+  const isVideo = ["mp4", "webm", "ogv", "mov", "mkv", "m4v", "avi"].includes(ext) ||
+    /\.(mp4|webm|ogv|mov|mkv|m4v|avi)$/i.test(lowerName) ||
+    file.mime_type.startsWith("video/");
 
   let resolvedMime = file.mime_type;
-  if (!resolvedMime || (!resolvedMime.startsWith("image/") && !isPdf)) {
+  if (!resolvedMime || resolvedMime === "application/octet-stream" || (!resolvedMime.startsWith("image/") && !isPdf && !resolvedMime.startsWith("audio/") && !resolvedMime.startsWith("video/"))) {
     if (ext === "png" || lowerName.endsWith(".png")) {
       resolvedMime = "image/png";
     } else if (ext === "jpg" || ext === "jpeg" || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) {
       resolvedMime = "image/jpeg";
     } else if (isPdf) {
       resolvedMime = "application/pdf";
+    } else if (ext === "mp3" || lowerName.endsWith(".mp3")) {
+      resolvedMime = "audio/mpeg";
+    } else if (ext === "wav" || lowerName.endsWith(".wav")) {
+      resolvedMime = "audio/wav";
+    } else if (ext === "ogg" || lowerName.endsWith(".ogg")) {
+      resolvedMime = "audio/ogg";
+    } else if (ext === "m4a" || lowerName.endsWith(".m4a")) {
+      resolvedMime = "audio/mp4";
+    } else if (ext === "aac" || lowerName.endsWith(".aac")) {
+      resolvedMime = "audio/aac";
+    } else if (ext === "flac" || lowerName.endsWith(".flac")) {
+      resolvedMime = "audio/flac";
+    } else if (ext === "mp4" || ext === "m4v" || lowerName.endsWith(".mp4") || lowerName.endsWith(".m4v")) {
+      resolvedMime = "video/mp4";
+    } else if (ext === "webm" || lowerName.endsWith(".webm")) {
+      resolvedMime = "video/webm";
+    } else if (ext === "ogv" || lowerName.endsWith(".ogv")) {
+      resolvedMime = "video/ogg";
+    } else if (ext === "mov" || lowerName.endsWith(".mov")) {
+      resolvedMime = "video/quicktime";
     }
   }
 
@@ -2539,6 +2565,22 @@ app.post("/api/decrypt", decryptRateLimiter, (req, res) => {
         is_image: true,
         is_pdf: false,
         image_url: imageUrl,
+        preview_text: null
+      });
+    }
+
+    if (isAudio || isVideo) {
+      return res.json({
+        success: true,
+        original_name: decodedOriginalName,
+        file_size_formatted: file.file_size_formatted,
+        file_size: file.file_size,
+        mime_type: resolvedMime,
+        file_extension: file.file_extension,
+        is_image: false,
+        is_pdf: false,
+        is_audio: isAudio,
+        is_video: isVideo,
         preview_text: null
       });
     }

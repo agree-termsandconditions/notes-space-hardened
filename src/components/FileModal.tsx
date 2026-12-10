@@ -64,10 +64,23 @@ export const FileModal: React.FC<FileModalProps> = ({
     is_image?: boolean;
     is_pdf?: boolean;
     is_text?: boolean;
+    is_audio?: boolean;
+    is_video?: boolean;
     image_url?: string;
     pdf_url?: string | null;
+    media_url?: string | null;
+    mime_type?: string;
     preview_text?: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    const url = previewData?.media_url;
+    return () => {
+      if (url) {
+        window.URL.revokeObjectURL(url);
+      }
+    };
+  }, [previewData?.media_url]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -115,12 +128,33 @@ export const FileModal: React.FC<FileModalProps> = ({
         setUnlockedPin(pinToUse);
         const resolvedUrl = data.link_url || file.link_url || null;
         setUnlockedLinkUrl(resolvedUrl);
+        let mediaUrl: string | null = null;
+        if (data.is_audio || data.is_video) {
+          const mediaRes = await apiFetch('/api/decrypt', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              file_id: file.id,
+              pin: pinToUse,
+              action: 'download',
+            }),
+          });
+          if (mediaRes.ok) {
+            const blob = await mediaRes.blob();
+            mediaUrl = window.URL.createObjectURL(blob);
+          }
+        }
+
         setPreviewData({
           is_image: data.is_image,
           is_pdf: data.is_pdf,
           is_text: data.is_text,
+          is_audio: data.is_audio,
+          is_video: data.is_video,
           image_url: data.image_url,
           pdf_url: data.pdf_url,
+          media_url: mediaUrl,
+          mime_type: data.mime_type,
           preview_text: data.preview_text,
         });
         setSuccessMessage('Unlocked cleanly.');
@@ -510,6 +544,41 @@ export const FileModal: React.FC<FileModalProps> = ({
                       src={previewData.pdf_url}
                       className="w-full h-[380px] rounded-2xl border border-slate-200 bg-slate-50"
                     />
+                  )}
+
+                  {previewData?.is_video && previewData.media_url && (
+                    <div className="rounded-2xl border border-slate-200 bg-black p-1.5 flex items-center justify-center overflow-hidden shadow-xs">
+                      <video
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full max-h-[380px] rounded-xl bg-black"
+                      >
+                        <source src={previewData.media_url} type={previewData.mime_type || 'video/mp4'} />
+                        Your browser does not support inbuilt video playback.
+                      </video>
+                    </div>
+                  )}
+
+                  {previewData?.is_audio && previewData.media_url && (
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2.5 shadow-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-800 truncate">
+                          {fixMojibake(file.original_name)}
+                        </span>
+                        <span className="text-[10px] font-mono font-bold text-slate-500 uppercase shrink-0">
+                          {file.file_size_formatted}
+                        </span>
+                      </div>
+                      <audio
+                        controls
+                        preload="metadata"
+                        className="w-full"
+                      >
+                        <source src={previewData.media_url} type={previewData.mime_type || 'audio/mpeg'} />
+                        Your browser does not support inbuilt audio playback.
+                      </audio>
+                    </div>
                   )}
 
                   {previewData?.preview_text && !(previewData?.is_pdf && previewData?.pdf_url) && (
