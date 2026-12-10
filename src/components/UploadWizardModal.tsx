@@ -15,7 +15,7 @@ import {
   Pin,
 } from 'lucide-react';
 import { ProtectedShieldLockIcon, PublicGlobeCheckIcon } from './RepositoryCard';
-import { apiFetch } from '../utils/apiFetch';
+import { apiFetch, uploadFormDataWithProgress } from '../utils/apiFetch';
 import { validateProtectionPin } from '../utils/pinValidation';
 
 interface UploadWizardModalProps {
@@ -79,6 +79,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   ]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [magicByteInfo, setMagicByteInfo] = useState<{
     valid: boolean;
@@ -425,12 +426,10 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
         formData.append('ttl_hours', String(isPinned ? 0 : ttlHours));
         formData.append('is_pinned', isPinned ? 'true' : 'false');
 
-        const res = await apiFetch('/api/upload', {
-          method: 'POST',
-          body: formData,
+        setUploadProgress(0);
+        const { data } = await uploadFormDataWithProgress('/api/upload', formData, (percent) => {
+          setUploadProgress(percent);
         });
-
-        const data = await res.json();
         if (data.success) {
           setStatusMessage({ type: 'success', text: isPinned ? 'Document pinned permanently for term!' : 'Document encrypted & published cleanly!' });
           onUploadSuccess();
@@ -438,6 +437,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
         } else {
           setStatusMessage({ type: 'error', text: data.error || 'Upload failed.' });
         }
+        setUploadProgress(null);
       } else {
         if (!linkUrl.trim()) {
           setStatusMessage({ type: 'error', text: 'Please enter a valid website URL first.' });
@@ -1018,6 +1018,22 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Upload Progress Bar */}
+            {isSubmitting && activeTab === 'upload' && uploadProgress !== null && (
+              <div className="space-y-1.5 bg-blue-50/70 border border-blue-200 rounded-xl px-3 py-2.5">
+                <div className="flex items-center justify-between text-xs font-bold text-blue-900">
+                  <span>{uploadProgress < 100 ? 'Uploading & Encrypting...' : 'Finalizing on server...'}</span>
+                  <span className="font-mono tabular-nums">{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-2 bg-blue-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-blue-600 rounded-full transition-all duration-150"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Status Message */}
             {statusMessage && (
